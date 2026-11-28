@@ -3,11 +3,13 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRenderPlistIsValidAndRunsForeground(t *testing.T) {
@@ -41,5 +43,81 @@ func TestRenderPlistEscapesPaths(t *testing.T) {
 	}
 	if !strings.Contains(plist, "A&amp;B") {
 		t.Error("expected escaped ampersand in path")
+	}
+}
+
+// fakeLaunchd keeps a booted-out job around for lingerPrints print calls, and
+// fails bootstrap while it is still there, the way launchd does.
+type fakeLaunchd struct {
+	loaded       bool
+	lingering    int
+	lingerPrints int
+	failBoot     bool
+	calls        []string
+}
+
+func (f *fakeLaunchd) run(args ...string) ([]byte, error) {
+	f.calls = append(f.calls, args[0])
+	switch args[0] {
+	case "print":
+		if f.lingering > 0 {
+			f.lingering--
+			return nil, nil
+		}
+		if f.loaded {
+			return nil, nil
+		}
+		return []byte("Could not find service"), errors.New("exit status 113")
+	case "bootout":
+		f.loaded = false
+		f.lingering = f.lingerPrints
+		return nil, nil
+	case "bootstrap":
+		if f.failBoot || f.lingering > 0 {
+			return []byte("Bootstrap failed: 5: Input/output error"), errors.New("exit status 5")
+		}
+		f.loaded = true
+		return nil, nil
+	}
+	return nil, errors.New("unexpected launchctl " + args[0])
+}
+
+func useFakeLaunchd(t *testing.T, f *fakeLaunchd) {
+	t.Helper()
+	run, wait, poll := launchctl, launchdWait, launchdPoll
+	launchctl, launchdWait, launchdPoll = f.run, 200*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { launchctl, launchdWait, launchdPoll = run, wait, poll })
+}
+
+func TestReloadWaitsForTheOldJobToGo(t *testing.T) {
+	f := &fakeLaunchd{loaded: true, lingerPrints: 3}
+	useFakeLaunchd(t, f)
+	if err := reloadService("gui/501", "/tmp/poppy.plist"); err != nil {
+		t.Fatalf("reload: %v (calls %v)", err, f.calls)
+	}
+	if !f.loaded {
+		t.Fatal("job not loaded after reload")
+	}
+}
+
+func TestReloadFailsInsteadOfReportingAFalseSuccess(t *testing.T) {
+	f := &fakeLaunchd{loaded: true, failBoot: true}
+	useFakeLaunchd(t, f)
+	err := reloadService("gui/501", "/tmp/poppy.plist")
+	if err == nil || !strings.Contains(err.Error(), "bootstrap") {
+		t.Fatalf("err = %v, want a bootstrap failure", err)
+	}
+}
+
+func TestReloadInstallsWhenNothingIsLoaded(t *testing.T) {
+	f := &fakeLaunchd{}
+	useFakeLaunchd(t, f)
+	if err := reloadService("gui/501", "/tmp/poppy.plist"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.calls {
+		if c == "bootout" {
+			t.Fatal("booted out a job that was not loaded")
+		}
 	}
 }
