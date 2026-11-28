@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/madelinecameron/poppy/internal/config"
 )
@@ -45,14 +46,8 @@ func installService() error {
 		return err
 	}
 
-	target := "gui/" + strconv.Itoa(os.Getuid())
-	// Remove any previous instance so bootstrap does not fail with "already loaded".
-	exec.Command("launchctl", "bootout", target+"/"+serviceLabel).Run()
-	if out, err := exec.Command("launchctl", "bootstrap", target, path).CombinedOutput(); err != nil {
-		// Older macOS releases only understand the legacy verbs.
-		if out2, err2 := exec.Command("launchctl", "load", "-w", path).CombinedOutput(); err2 != nil {
-			return fmt.Errorf("launchctl bootstrap: %v: %s", err, strings.TrimSpace(string(out)+string(out2)))
-		}
+	if err := reloadService("gui/"+strconv.Itoa(os.Getuid()), path); err != nil {
+		return err
 	}
 
 	fmt.Printf("%s poppy service installed\n", paint(green, "ok"))
@@ -60,6 +55,68 @@ func installService() error {
 	fmt.Printf("  logs:  %s\n", daemonLogPath())
 	fmt.Println(paint(dim, "starts at login and restarts on failure; remove with: poppy daemon --uninstall"))
 	return nil
+}
+
+// launchctl runs launchctl and returns its combined output. Tests replace it.
+var launchctl = func(args ...string) ([]byte, error) {
+	return exec.Command("launchctl", args...).CombinedOutput()
+}
+
+// launchdWait bounds how long a reinstall waits for launchd, and launchdPoll is
+// how often it asks.
+var (
+	launchdWait = 10 * time.Second
+	launchdPoll = 100 * time.Millisecond
+)
+
+func serviceLoaded(service string) bool {
+	_, err := launchctl("print", service)
+	return err == nil
+}
+
+// reloadService replaces the job in the launchd domain target with the plist at
+// path, and returns only once launchd reports it loaded.
+//
+// bootout returns before the old job is gone. A bootstrap issued in that window
+// fails, and the old code then fell back to `launchctl load -w`, which exits 0
+// even when it loads nothing: the install reported success and left the agent
+// down until someone noticed.
+func reloadService(target, path string) error {
+	service := target + "/" + serviceLabel
+	if serviceLoaded(service) {
+		out, _ := launchctl("bootout", service)
+		if !waitUntil(func() bool { return !serviceLoaded(service) }) {
+			return fmt.Errorf("launchctl bootout: %s still loaded after %s: %s", service, launchdWait, strings.TrimSpace(string(out)))
+		}
+	}
+	var (
+		out []byte
+		err error
+	)
+	if !waitUntil(func() bool {
+		out, err = launchctl("bootstrap", target, path)
+		return err == nil
+	}) {
+		return fmt.Errorf("launchctl bootstrap: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	if !serviceLoaded(service) {
+		return fmt.Errorf("launchctl bootstrap reported success but %s is not loaded", service)
+	}
+	return nil
+}
+
+// waitUntil calls done until it reports true or launchdWait passes.
+func waitUntil(done func() bool) bool {
+	deadline := time.Now().Add(launchdWait)
+	for {
+		if done() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(launchdPoll)
+	}
 }
 
 func uninstallService() error {
