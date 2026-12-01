@@ -38,6 +38,9 @@ commands:
   sessions    Claude Code and Codex sessions, where they worked, how to reach them
   session-hook <claude|codex>
               record a harness hook event read from stdin; prints nothing
+  session-status [text]
+              say what this session is working on; other sessions see it
+  neighbours  other sessions working in this repository, and what they say they are doing
   deploys     houseparty deploys across the fleet, newest first
   deploy-record
               keep one houseparty deploy record read from stdin for the hub
@@ -90,6 +93,10 @@ func Main(ctx context.Context, args []string) int {
 		err = runSessions(ctx, rest)
 	case "session-hook":
 		err = runSessionHook(ctx, rest)
+	case "session-status":
+		err = runSessionStatus(ctx, rest)
+	case "neighbours", "neighbors":
+		err = runNeighbours(ctx, rest)
 	case "deploys":
 		err = runDeploys(ctx, rest)
 	case "deploy-record":

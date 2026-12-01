@@ -228,7 +228,8 @@ func material(before, after model.Session) bool {
 	if before.Mailbox != after.Mailbox ||
 		before.TranscriptPath != after.TranscriptPath ||
 		(before.Ended == nil) != (after.Ended == nil) ||
-		len(before.Repos) != len(after.Repos) {
+		len(before.Repos) != len(after.Repos) ||
+		statusText(before) != statusText(after) {
 		return true
 	}
 	for i := range before.Repos {
@@ -237,6 +238,19 @@ func material(before, after model.Session) bool {
 		}
 	}
 	return false
+}
+
+func statusText(s model.Session) string {
+	if s.Status == nil {
+		return ""
+	}
+	return s.Status.Text
+}
+
+// RepoAt returns the working tree containing dir and its branch, or an empty
+// top when dir is in no repository.
+func RepoAt(ctx context.Context, dir string) (top, branch string, err error) {
+	return resolveRepo(ctx, dir)
 }
 
 // resolveRepo finds the working tree containing dir and its checked-out
