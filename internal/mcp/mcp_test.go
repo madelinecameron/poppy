@@ -163,21 +163,31 @@ func TestToolsListReturnsEverySchema(t *testing.T) {
 	if err := json.Unmarshal(raw, &res); err != nil {
 		t.Fatal(err)
 	}
+	// The value says whether the tool only reads.
 	want := map[string]bool{
 		"fleet_status": true, "dirty_trees": true, "find_work": true,
 		"repo_state": true, "snapshot_history": true, "secret_findings": true,
-		"where_was_i": true, "sessions": true, "deploys": true,
+		"where_was_i": true, "sessions": true, "neighbours": true, "deploys": true,
+		"set_status": false,
 	}
 	if len(res.Tools) != len(want) {
 		t.Errorf("listed %d tools, want %d", len(res.Tools), len(want))
 	}
-	for _, field := range []string{`"readOnlyHint":true`, `"idempotentHint":true`} {
-		if count := bytes.Count(raw, []byte(field)); count != len(want) {
-			t.Errorf("wire contract has %d %s annotations, want %d", count, field, len(want))
+	readOnly := 0
+	for _, ro := range want {
+		if ro {
+			readOnly++
 		}
 	}
+	if count := bytes.Count(raw, []byte(`"readOnlyHint":true`)); count != readOnly {
+		t.Errorf("wire contract has %d readOnlyHint annotations, want %d", count, readOnly)
+	}
+	if count := bytes.Count(raw, []byte(`"idempotentHint":true`)); count != len(want) {
+		t.Errorf("wire contract has %d idempotentHint annotations, want %d", count, len(want))
+	}
 	for _, tool := range res.Tools {
-		if !want[tool.Name] {
+		ro, known := want[tool.Name]
+		if !known {
 			t.Errorf("unexpected tool %q", tool.Name)
 		}
 		if tool.Description == "" || tool.InputSchema == nil {
@@ -187,8 +197,8 @@ func TestToolsListReturnsEverySchema(t *testing.T) {
 			t.Errorf("tool %q missing annotations", tool.Name)
 			continue
 		}
-		if !tool.Annotations.ReadOnlyHint {
-			t.Errorf("tool %q is not marked read-only", tool.Name)
+		if tool.Annotations.ReadOnlyHint != ro {
+			t.Errorf("tool %q readOnlyHint = %v, want %v", tool.Name, tool.Annotations.ReadOnlyHint, ro)
 		}
 		if !tool.Annotations.IdempotentHint {
 			t.Errorf("tool %q is not marked idempotent", tool.Name)

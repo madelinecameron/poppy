@@ -65,6 +65,53 @@ poppy sessions --repo poppy --json
 
 The MCP server has the same view as the `sessions` tool.
 
+## Status lines
+
+A session can say in one line what it is working on, so other sessions can
+tell whether their work overlaps:
+
+```sh
+poppy session-status "adding presence to the mailbox inbox hint"
+poppy session-status            # print this session's status
+poppy session-status -clear
+```
+
+The session is the one the command runs in: `CLAUDE_CODE_SESSION_ID`, which
+Claude Code exports to the commands and MCP servers it starts, or else
+`MAILBOX_SESSION` for Codex. `-session` names another. A status is one line of
+at most 200 characters; whitespace is folded and a longer one is refused.
+
+The MCP server's `set_status` tool does the same for the session that started
+the server. A status appears in `poppy sessions`, the `sessions` and
+`neighbours` tools, and reaches the hub like a branch switch, within about 15
+seconds.
+
+## Neighbours
+
+`poppy neighbours` lists the other sessions working in the repository of the
+current directory, on any machine:
+
+```sh
+poppy neighbours                 # from here, leaving out this session
+poppy neighbours -cwd ~/code/mailbox -json
+poppy neighbours -within 2h
+```
+
+A neighbour is a session that has not ended, was seen within `-within`
+(default 30 minutes), and is in the repository: it is the repository the
+session was last in, or it was in it within the window. Repositories match by
+RepoID, so clones at different paths and on different machines count as one.
+Each neighbour is listed once, with the branch it was on most recently, its
+mailbox address and its status.
+
+The JSON form also gives the repository's `slug` (`owner/name` from the
+primary remote), which mailbox uses to scope a room. Hooks run this command on
+every prompt, so it fetches the hub at most once a minute, for at most two
+seconds, and otherwise reads the last copy. `-no-pull` skips the fetch.
+
+The MCP server's `neighbours` tool gives the same answer, looking from the
+directory the server started in unless `cwd` says otherwise.
+
 ## Where things are
 
 | What | Where |

@@ -3,16 +3,18 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/madelinecameron/poppy/internal/model"
 	"github.com/madelinecameron/poppy/internal/secrets"
+	"github.com/madelinecameron/poppy/internal/sessions"
 	"github.com/madelinecameron/poppy/internal/snapshot"
 )
 
-// registry lists the read-only tools the server exposes.
+// registry lists the tools the server exposes. All but set_status only read.
 func registry() []tool {
 	noArgs := map[string]any{"type": "object", "properties": map[string]any{}}
 	readOnly := func() *toolAnnotations {
@@ -134,6 +136,42 @@ func registry() []tool {
 				Annotations: readOnly(),
 			},
 			handle: sessionsTool,
+		},
+		{
+			descriptor: toolDescriptor{
+				Name: "neighbours",
+				Description: "Other Claude Code and Codex sessions working in the same repository as you right now, on any machine, with their branch, the mailbox address that reaches them, " +
+					"and the status line each set to say what it is doing. Check it when you start work, and before changing something another session may be relying on.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"cwd": map[string]any{"type": "string", "description": "The directory to look from. Default: where this server started, normally your project."},
+						"activeMinutes": map[string]any{
+							"type":        "integer",
+							"description": "How recently a neighbour was seen. Default 30.",
+						},
+					},
+				},
+				Annotations: readOnly(),
+			},
+			handle: neighboursTool,
+		},
+		{
+			descriptor: toolDescriptor{
+				Name: "set_status",
+				Description: "Say in one line what this session is working on, such as \"adding presence to the mailbox inbox hint\". " +
+					"Other sessions see it in sessions and neighbours, so they can tell whether your work overlaps theirs. " +
+					"Set it when you start a task and when the task changes. An empty text clears it. At most 200 characters.",
+				InputSchema: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"text": map[string]any{"type": "string", "description": "What you are working on, one line."},
+					},
+					"required": []string{"text"},
+				},
+				Annotations: &toolAnnotations{IdempotentHint: true},
+			},
+			handle: setStatusTool,
 		},
 		{
 			descriptor: toolDescriptor{
@@ -421,6 +459,8 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		LastSeenAgo    string     `json:"lastSeenAgo"`
 		Ended          *time.Time `json:"ended,omitempty"`
 		TranscriptPath string     `json:"transcriptPath,omitempty"`
+		Status         string     `json:"status,omitempty"`
+		StatusSet      *time.Time `json:"statusSet,omitempty"`
 		Repos          []repoView `json:"repos"`
 	}
 	views := []sessionView{}
@@ -432,6 +472,10 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 			LastSeenAgo: relative(now.Sub(sess.LastSeen)),
 			Ended:       sess.Ended, TranscriptPath: sess.TranscriptPath,
 			Repos: []repoView{},
+		}
+		if st := sess.Status; st != nil {
+			set := st.Set
+			v.Status, v.StatusSet = st.Text, &set
 		}
 		for _, r := range sess.Repos {
 			v.Repos = append(v.Repos, repoView{
@@ -447,6 +491,51 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		ActiveMinutes int           `json:"activeMinutes"`
 		Sessions      []sessionView `json:"sessions"`
 	}{Count: len(views), ActiveMinutes: minutes, Sessions: views})
+}
+
+func neighboursTool(ctx context.Context, s *Server, args map[string]any) (string, error) {
+	minutes := defaultActiveMinutes
+	if v, ok := args["activeMinutes"].(float64); ok && v > 0 {
+		minutes = int(v)
+	}
+	dir := argString(args, "cwd")
+	if dir == "" {
+		var err error
+		if dir, err = os.Getwd(); err != nil {
+			return "", err
+		}
+	}
+	fleet, err := s.fleet(ctx)
+	if err != nil {
+		return "", err
+	}
+	var place *sessions.Place
+	if p, ok, err := sessions.PlaceAt(ctx, dir); err != nil {
+		return "", err
+	} else if ok {
+		place = &p
+	}
+	self, _ := sessions.SessionFromEnv(os.Getenv)
+	return jsonText(sessions.Neighbours(fleet, self, place, time.Now(), time.Duration(minutes)*time.Minute))
+}
+
+func setStatusTool(ctx context.Context, s *Server, args map[string]any) (string, error) {
+	id, harness := sessions.SessionFromEnv(os.Getenv)
+	if id == "" {
+		return "", fmt.Errorf("this server does not know its session: the harness set neither CLAUDE_CODE_SESSION_ID nor MAILBOX_SESSION")
+	}
+	rec, err := sessions.SetStatus(sessions.Dir(), harness, id, argString(args, "text"), time.Now())
+	if err != nil {
+		return "", err
+	}
+	status := ""
+	if rec.Status != nil {
+		status = rec.Status.Text
+	}
+	return jsonText(struct {
+		SessionID string `json:"sessionId"`
+		Status    string `json:"status"`
+	}{id, status})
 }
 
 const (

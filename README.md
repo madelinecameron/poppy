@@ -50,6 +50,8 @@ poppy restore             # recover the last snapshot of this repository
 poppy grab laptop:api     # bring uncommitted work from another machine here
 poppy secrets             # credentials found in working trees, stashes, and unpushed commits
 poppy sessions --active   # Claude Code and Codex sessions, where they work, how to reach them
+poppy neighbours          # other sessions in this repository, and what each says it is doing
+poppy session-status "…"  # say what this session is working on
 poppy machines retire --dry-run old-laptop  # list a dead machine's hub records
 ```
 

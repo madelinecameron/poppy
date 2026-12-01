@@ -420,6 +420,15 @@ type Session struct {
 	// the order it arrived there. A branch switch inside one repository is a
 	// new entry, so a branch can name every session that touched it.
 	Repos []SessionRepo `json:"repos,omitempty"`
+	// Status is the session's own one-line account of what it is working on,
+	// set with "poppy session-status". Nil until the session sets one.
+	Status *SessionStatus `json:"status,omitempty"`
+}
+
+// SessionStatus is what a session says it is working on, and when it said so.
+type SessionStatus struct {
+	Text string    `json:"text"`
+	Set  time.Time `json:"set"`
 }
 
 // SessionRepo is one repository and branch a session has worked in.
@@ -492,6 +501,55 @@ func (f Fleet) Sessions(filter SessionFilter) []Session {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].LastSeen.After(out[j].LastSeen) })
+	return out
+}
+
+// Neighbour is a session working in the same repository as another, with the
+// entry that put it there.
+type Neighbour struct {
+	Session Session
+	Repo    SessionRepo
+}
+
+// Neighbours returns the sessions other than self that are active within the
+// window and are in the repository: it is where they were last seen, or they
+// were in it within the window. Most recently seen there comes first. The
+// repository is matched by repoID, or by name when repoID is empty. A session
+// that was on several branches of it appears once, with the branch it was on
+// most recently.
+func (f Fleet) Neighbours(self, repoID, name string, now time.Time, within time.Duration) []Neighbour {
+	var out []Neighbour
+	for _, m := range f.Machines {
+		for _, s := range m.Sessions {
+			if s.SessionID == self || !s.Active(now, within) {
+				continue
+			}
+			var latest time.Time
+			for _, r := range s.Repos {
+				if r.LastSeen.After(latest) {
+					latest = r.LastSeen
+				}
+			}
+			found := false
+			var best SessionRepo
+			for _, r := range s.Repos {
+				same := repoID != "" && r.RepoID == repoID
+				if repoID == "" {
+					same = name != "" && strings.EqualFold(r.Name, name)
+				}
+				if !same || (r.LastSeen.Before(latest) && now.Sub(r.LastSeen) > within) {
+					continue
+				}
+				if !found || r.LastSeen.After(best.LastSeen) {
+					best, found = r, true
+				}
+			}
+			if found {
+				out = append(out, Neighbour{Session: s, Repo: best})
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Repo.LastSeen.After(out[j].Repo.LastSeen) })
 	return out
 }
 

@@ -202,6 +202,9 @@ func printSessions(w io.Writer, list []model.Session, now time.Time, within time
 			mailbox = paint(dim, "(none)")
 		}
 		details.add("mailbox", mailbox)
+		if s.Status != nil {
+			details.add("status", s.Status.Text+paint(dim, " · "+relTime(s.Status.Set, now)))
+		}
 		if s.TranscriptPath != "" {
 			details.add("transcript", paint(dim, s.TranscriptPath))
 		}
