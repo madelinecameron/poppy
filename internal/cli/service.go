@@ -21,3 +21,8 @@ func servicePath() (string, error) {
 	}
 	return exe, nil
 }
+
+func serviceInstalled() bool {
+	_, _, installed := serviceDaemon()
+	return installed
+}

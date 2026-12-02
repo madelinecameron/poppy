@@ -69,6 +69,12 @@ poppy daemon --stop
 poppy scan                # scan once, now
 ```
 
+The daemon records its pid in `daemon.pid` in the data directory while it runs.
+When the service is installed, `--status` asks launchd or systemd instead and
+says which one runs the daemon, for example `running under launchd (pid 47889)`.
+`--stop` does not stop an installed service, because the service manager would
+start it again; use `--uninstall`. See `internal/cli/ops.go`.
+
 The daemon picks up a new binary on its own. Between cycles it checks whether
 the file it started from has been replaced, by a new file renamed over it or the
 same file rewritten, and if so exits with status 75. The service manager starts
