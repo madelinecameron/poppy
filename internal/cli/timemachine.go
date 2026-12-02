@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/madelinecameron/poppy/internal/config"
+	"github.com/madelinecameron/poppy/internal/gitx"
 	"github.com/madelinecameron/poppy/internal/snapshot"
 )
 
@@ -28,10 +29,15 @@ func repoArg(args []string) (string, error) {
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = resolved
 	}
-	if _, err := os.Stat(filepath.Join(abs, ".git")); err != nil {
+	top, err := gitx.New(abs).Run(context.Background(), "rev-parse", "--show-toplevel")
+	var gitErr *gitx.Error
+	if errors.As(err, &gitErr) && strings.Contains(gitErr.Stderr, "not a git repository") {
 		return "", fmt.Errorf("%s is not a git repository", abs)
 	}
-	return abs, nil
+	if err != nil {
+		return "", err
+	}
+	return top, nil
 }
 
 func runSnapshot(ctx context.Context, args []string) error {
