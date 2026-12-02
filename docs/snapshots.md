@@ -14,6 +14,10 @@ poppy restore --as-of 2h                 # restore what existed two hours ago
 poppy restore --as-of "2026-07-19 16:00"
 ```
 
+These commands act on the repository that contains the current directory, or
+the path given as an argument. Any directory inside the working tree
+works.
+
 `--as-of` takes a duration (`30m`, `2h`, `3d`) or a date and time.
 
 Restore will not apply over a working tree that has its own uncommitted
