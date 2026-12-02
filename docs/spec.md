@@ -7,8 +7,9 @@ what it does, and what it is not. Details live in the linked docs and the code.
 
 poppy is one Go binary (`cmd/poppy`, commands in `internal/cli`) that tracks
 every git repository on every machine one person uses. It shows the work that
-exists in only one place (uncommitted changes, unpushed commits, stashes) and
-backs that work up off the machine.
+exists in only one place: uncommitted changes, unpushed commits and stashes. It
+snapshots dirty working trees and, when a mirror is configured, pushes those
+snapshots to another machine. Unpushed commits and stashes are only reported.
 
 Each machine runs a background agent (`poppy daemon`) that scans its configured
 roots, records each working tree's state, and publishes it to a shared bare git
@@ -72,8 +73,8 @@ The agent runs under launchd on macOS and a systemd user unit on Linux
 
 - Not a git host and not a file sync tool. It does not copy working trees
   between machines; `grab` applies a snapshot only when asked.
-- It never writes to real branches or history. Its refs live under
-  `refs/poppy/*`.
+- Snapshot capture does not write to your branches or history. Snapshot refs
+  live under `refs/poppy/*`.
 - Single user. One person's machines on one network; no accounts or
   permissions beyond SSH access to the hub.
 - Not a coordinator. Session records report who is where; poppy does no
