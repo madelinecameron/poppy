@@ -93,6 +93,9 @@ func runTimeline(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := checkLimit(*limit); err != nil {
+		return err
+	}
 
 	repo, err := repoArg(fs.Args())
 	if err != nil {
@@ -129,6 +132,13 @@ func runTimeline(ctx context.Context, args []string) error {
 
 	if hidden := len(snaps) - len(shown); hidden > 0 {
 		fmt.Println(paint(dim, fmt.Sprintf("… %d older (use --limit)", hidden)))
+	}
+	return nil
+}
+
+func checkLimit(limit int) error {
+	if limit < 1 {
+		return errors.New("--limit must be at least 1")
 	}
 	return nil
 }
