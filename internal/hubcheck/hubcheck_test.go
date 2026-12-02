@@ -3,6 +3,7 @@ package hubcheck
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -309,13 +310,27 @@ func TestRepoPathFromRemote(t *testing.T) {
 	for remote, want := range map[string]string{
 		"ssh://fleet@backoffice.example.ts.net/opt/fleet/poppy-hub.git": "/opt/fleet/poppy-hub.git",
 		"mads@backoffice:/opt/fleet/poppy-hub.git":                      "/opt/fleet/poppy-hub.git",
-		"/srv/hub.git":                "/srv/hub.git",
-		"https://example.com/hub.git": "",
-		"":                            "",
+		"ssh://hub-host/~/poppy-hub.git":                                "~/poppy-hub.git",
+		"hub-host:~/poppy-hub.git":                                      "~/poppy-hub.git",
+		"/srv/hub.git":                                                  "/srv/hub.git",
+		"https://example.com/hub.git":                                   "",
+		"":                                                              "",
 	} {
 		if got := RepoPathFromRemote(remote); got != want {
 			t.Errorf("RepoPathFromRemote(%q) = %q, want %q", remote, got, want)
 		}
+	}
+}
+
+func TestAHomeRelativeHubPathIsFoundUnderHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if out, err := exec.Command("git", "init", "-q", "--bare", filepath.Join(home, "poppy-hub.git")).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	r := run(t, RepoPathFromRemote("ssh://hub-host/~/poppy-hub.git"), true)
+	if r.Sweep.Status != StatusClean || r.Fsck.Status != StatusClean {
+		t.Errorf("sweep %s, fsck %s, want both clean: %s %v %v", r.Sweep.Status, r.Fsck.Status, r.Reason, r.Sweep.Detail, r.Fsck.Detail)
 	}
 }
 

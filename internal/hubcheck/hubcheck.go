@@ -335,6 +335,7 @@ func Script(repo string, fsck bool, prevBoot string) string {
 	}
 	return fmt.Sprintf(`set -u
 repo=%s
+case $repo in "~/"*) repo="$HOME/${repo#"~/"}" ;; esac
 want_fsck=%s
 prev_boot=%s
 
@@ -416,7 +417,8 @@ printf 'end\n'
 // without a second setting to keep in step.
 //
 // It understands ssh:// URLs, the scp-style
-// host:path form git also accepts, and a plain local path.
+// host:path form git also accepts, and a plain local path. A home-relative
+// path comes back as ~/path, which Script resolves against $HOME.
 func RepoPathFromRemote(remote string) string {
 	remote = strings.TrimSpace(remote)
 	switch {
@@ -428,7 +430,11 @@ func RepoPathFromRemote(remote string) string {
 		if i < 0 {
 			return ""
 		}
-		return rest[i:]
+		path := rest[i:]
+		if strings.HasPrefix(path, "/~/") {
+			path = path[1:]
+		}
+		return path
 	case strings.Contains(remote, "://"):
 		return "" // http and git protocols expose no filesystem path
 	case !strings.Contains(remote, ":"):
