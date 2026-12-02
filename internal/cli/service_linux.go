@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/madelinecameron/poppy/internal/config"
@@ -26,7 +27,7 @@ func installService() error {
 	if err != nil {
 		return err
 	}
-	if pid, ok := runningDaemon(); ok {
+	if pid, ok := runningDaemon(); ok && !serviceInstalled() {
 		fmt.Printf("%s a manually started daemon (pid %d) is running; stopping it\n", paint(yellow, "note"), pid)
 		if err := stopDaemon(); err != nil {
 			return err
@@ -74,6 +75,25 @@ func uninstallService() error {
 	systemctl("daemon-reload")
 	fmt.Printf("%s poppy service removed\n", paint(green, "ok"))
 	return nil
+}
+
+// systemctlMainPID asks systemd for the service's main pid. Tests replace it.
+var systemctlMainPID = func() ([]byte, error) {
+	return exec.Command("systemctl", "--user", "show", "poppy.service", "--property=MainPID", "--value").Output()
+}
+
+// serviceDaemon reports whether the systemd user unit is installed and its
+// main pid, or 0 when it is not running.
+func serviceDaemon() (manager string, pid int, installed bool) {
+	if _, err := os.Stat(systemdUnitPath()); err != nil {
+		return "", 0, false
+	}
+	out, err := systemctlMainPID()
+	if err != nil {
+		return "systemd", 0, true
+	}
+	pid, _ = strconv.Atoi(strings.TrimSpace(string(out)))
+	return "systemd", pid, true
 }
 
 func systemctl(args ...string) error {

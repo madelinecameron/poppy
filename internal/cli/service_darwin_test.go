@@ -121,3 +121,25 @@ func TestReloadInstallsWhenNothingIsLoaded(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusReportsLaunchdDaemonWithoutPidfile(t *testing.T) {
+	isolate(t)
+	t.Setenv("HOME", t.TempDir())
+	path := launchAgentPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(renderPlist("/usr/local/bin/poppy", "/tmp/x.log")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := launchctl
+	launchctl = func(args ...string) ([]byte, error) {
+		return []byte("gui/501/" + serviceLabel + " = {\n\tactive count = 1\n\tstate = running\n\tpid = 47889\n}\n"), nil
+	}
+	t.Cleanup(func() { launchctl = old })
+
+	out := captureStdout(t, daemonStatus)
+	if !strings.Contains(out, "running under launchd (pid 47889)") {
+		t.Errorf("status = %q", out)
+	}
+}

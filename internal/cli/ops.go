@@ -169,6 +169,11 @@ func runAgentLoop(ctx context.Context, interval time.Duration) error {
 	defer stop()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if release, err := claimPidfile(); err != nil {
+		log.Warn("cannot write the pidfile; daemon --status will not see this daemon", "err", err)
+	} else {
+		defer release()
+	}
 	log.Info("poppy daemon starting",
 		"machine", cfg.Machine,
 		"roots", cfg.Roots,
@@ -197,7 +202,30 @@ func runAgentLoop(ctx context.Context, interval time.Duration) error {
 	return err
 }
 
+// claimPidfile records this process in the pidfile, unless the pidfile names
+// another live daemon. release removes the file if it still names this process.
+func claimPidfile() (release func(), err error) {
+	self := os.Getpid()
+	if pid, ok := runningDaemon(); ok && pid != self {
+		return nil, fmt.Errorf("pidfile names another running daemon (pid %d)", pid)
+	}
+	if err := os.MkdirAll(config.DataDir(), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(daemonPidPath(), []byte(strconv.Itoa(self)+"\n"), 0o644); err != nil {
+		return nil, err
+	}
+	return func() {
+		if pid, ok := runningDaemon(); ok && pid == self {
+			os.Remove(daemonPidPath())
+		}
+	}, nil
+}
+
 func stopDaemon() error {
+	if manager, _, installed := serviceDaemon(); installed {
+		return fmt.Errorf("poppy daemon runs under %s, which would restart it; remove the service with: poppy daemon --uninstall", manager)
+	}
 	pid, ok := runningDaemon()
 	if !ok {
 		os.Remove(daemonPidPath())
@@ -212,6 +240,14 @@ func stopDaemon() error {
 }
 
 func daemonStatus() error {
+	if manager, pid, installed := serviceDaemon(); installed {
+		if pid > 0 {
+			fmt.Printf("%s running under %s (pid %d)\n", paint(green, "poppy daemon"), manager, pid)
+		} else {
+			fmt.Printf("%s installed under %s but not running\n", paint(yellow, "poppy daemon"), manager)
+		}
+		return nil
+	}
 	if pid, ok := runningDaemon(); ok {
 		fmt.Printf("%s running (pid %d)\n", paint(green, "poppy daemon"), pid)
 		return nil

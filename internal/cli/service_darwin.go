@@ -28,7 +28,7 @@ func installService() error {
 	if err != nil {
 		return err
 	}
-	if pid, ok := runningDaemon(); ok {
+	if pid, ok := runningDaemon(); ok && !serviceInstalled() {
 		fmt.Printf("%s a manually started daemon (pid %d) is running; stopping it\n", paint(yellow, "note"), pid)
 		if err := stopDaemon(); err != nil {
 			return err
@@ -68,6 +68,30 @@ var (
 	launchdWait = 10 * time.Second
 	launchdPoll = 100 * time.Millisecond
 )
+
+// serviceDaemon reports whether the launchd agent is installed and the pid
+// launchd runs it as, or 0 when it is not running.
+func serviceDaemon() (manager string, pid int, installed bool) {
+	if _, err := os.Stat(launchAgentPath()); err != nil {
+		return "", 0, false
+	}
+	out, err := launchctl("print", "gui/"+strconv.Itoa(os.Getuid())+"/"+serviceLabel)
+	if err != nil {
+		return "launchd", 0, true
+	}
+	return "launchd", launchdPid(out), true
+}
+
+// launchdPid reads the job's "pid = N" line from launchctl print output.
+func launchdPid(out []byte) int {
+	for line := range strings.Lines(string(out)) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "pid = "); ok {
+			pid, _ := strconv.Atoi(v)
+			return pid
+		}
+	}
+	return 0
+}
 
 func serviceLoaded(service string) bool {
 	_, err := launchctl("print", service)
