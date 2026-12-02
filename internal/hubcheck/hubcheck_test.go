@@ -357,6 +357,15 @@ func TestAHubPathUnderTheRemoteUsersHomeIsFound(t *testing.T) {
 	}
 }
 
+func TestAHubPathIsNotRunAsShellCode(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	t.Setenv("POPPY_TEST_MARKER", marker)
+	run(t, `~$(touch "$POPPY_TEST_MARKER")/poppy-hub.git`, false)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the repository path was run as a command")
+	}
+}
+
 func TestScriptQuotesThePathItIsGiven(t *testing.T) {
 	s := Script("/opt/fleet/it's here.git", true, "")
 	if !strings.Contains(s, `repo='/opt/fleet/it'\''s here.git'`) {

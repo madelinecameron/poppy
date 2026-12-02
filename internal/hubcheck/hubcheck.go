@@ -337,7 +337,14 @@ func Script(repo string, fsck bool, prevBoot string) string {
 repo=%s
 case $repo in
   "~/"*) repo="$HOME/${repo#"~/"}" ;;
-  "~"?*/*) eval "home=${repo%%%%/*}"; repo="$home/${repo#*/}" ;;
+  "~"?*/*)
+    user=${repo%%%%/*}
+    user=${user#"~"}
+    case $user in
+      *[!A-Za-z0-9._-]*) ;;
+      *) eval "home=~$user"; repo="$home/${repo#*/}" ;;
+    esac
+    ;;
 esac
 want_fsck=%s
 prev_boot=%s
