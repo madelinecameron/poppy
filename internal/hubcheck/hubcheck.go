@@ -335,6 +335,17 @@ func Script(repo string, fsck bool, prevBoot string) string {
 	}
 	return fmt.Sprintf(`set -u
 repo=%s
+case $repo in
+  "~/"*) repo="$HOME/${repo#"~/"}" ;;
+  "~"?*/*)
+    user=${repo%%%%/*}
+    user=${user#"~"}
+    case $user in
+      *[!A-Za-z0-9._-]*) ;;
+      *) eval "home=~$user"; repo="$home/${repo#*/}" ;;
+    esac
+    ;;
+esac
 want_fsck=%s
 prev_boot=%s
 
@@ -416,7 +427,10 @@ printf 'end\n'
 // without a second setting to keep in step.
 //
 // It understands ssh:// URLs, the scp-style
-// host:path form git also accepts, and a plain local path.
+// host:path form git also accepts, and a plain local path. A home-relative
+// path comes back as ~user/path when the remote names a user, since that is
+// whose home the hub lives in, and as ~/path otherwise. Script resolves both
+// on the hub host.
 func RepoPathFromRemote(remote string) string {
 	remote = strings.TrimSpace(remote)
 	switch {
@@ -428,13 +442,26 @@ func RepoPathFromRemote(remote string) string {
 		if i < 0 {
 			return ""
 		}
-		return rest[i:]
+		path := rest[i:]
+		if strings.HasPrefix(path, "/~/") {
+			path = path[1:]
+		}
+		return homeOf(rest[:i], path)
 	case strings.Contains(remote, "://"):
 		return "" // http and git protocols expose no filesystem path
 	case !strings.Contains(remote, ":"):
 		return remote // a local path
 	default:
-		_, path, _ := strings.Cut(remote, ":")
+		host, path, _ := strings.Cut(remote, ":")
+		return homeOf(host, path)
+	}
+}
+
+// homeOf turns ~/path into ~user/path when userHost names a user.
+func homeOf(userHost, path string) string {
+	user, _, ok := strings.Cut(userHost, "@")
+	if !ok || !strings.HasPrefix(path, "~/") {
 		return path
 	}
+	return "~" + user + path[1:]
 }

@@ -46,8 +46,9 @@ check into one verdict:
 The check runs shell commands on the hub machine, so it cannot use the account
 in `hubRemote` if that account's shell is `git-shell`. It connects with
 `hubCheck.host`, or `snapshot.mirror.host` if that is unset, and takes the
-repository path from `hubRemote`. It only reads. If no host is set, the check
-reports itself as not configured.
+repository path from `hubRemote`. A `~/` there means the home of the user
+`hubRemote` names, or of the connecting account when it names none. It only
+reads. If no host is set, the check reports itself as not configured.
 
 When poppy runs on the hub machine itself, both checks run locally without
 ssh.
