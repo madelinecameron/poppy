@@ -9,7 +9,9 @@ poppy is one Go binary (`cmd/poppy`, commands in `internal/cli`) that tracks
 every git repository on every machine one person uses. It shows the work that
 exists in only one place: uncommitted changes, unpushed commits and stashes. It
 snapshots dirty working trees and, when a mirror is configured, pushes those
-snapshots to another machine. Unpushed commits and stashes are only reported.
+snapshots to another machine. A snapshot's first parent is HEAD, so unpushed
+commits on a dirty branch travel with it. Unpushed commits on a clean branch
+and stashes are only reported.
 
 Each machine runs a background agent (`poppy daemon`) that scans its configured
 roots, records each working tree's state, and publishes it to a shared bare git
@@ -51,9 +53,11 @@ In short:
   tree, or real branches. `restore` brings a snapshot back. With a mirror
   configured, snapshots are pushed to one bare repository per project on
   another machine, and `grab` applies another machine's snapshot here.
-- **Secret scanning.** Each scan looks for credentials in working trees,
-  stashes and unpushed commits. Findings record a location only, never the
-  value. A pre-commit hook can be installed across repositories.
+- **Secret scanning.** Scans look for credentials in working trees, stashes
+  and unpushed commits. A repository whose git state has not changed reuses
+  its last report for up to `secrets.intervalSeconds` (default one hour), so a
+  secret added to an already-dirty file can go unseen until then. Findings
+  record a location only, never the value. A pre-commit hook can be installed across repositories.
 - **Hub integrity.** Each scan checks the hub repository's files for
   zero-length objects and runs `git fsck`. A check that could not run is
   reported as not checked, never as clean.
