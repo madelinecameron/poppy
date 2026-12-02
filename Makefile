@@ -31,7 +31,7 @@ endef
 # The smoke runs init, scan and status against a throwaway home with one repo.
 SMOKE_ENV = HOME=$$h XDG_CONFIG_HOME=$$h/.config XDG_DATA_HOME=$$h/.local/share
 define verify_fast
-	$(call verify_step,format,test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; })
+	$(call verify_step,format,out=$$(gofmt -l .) && test -z "$$out" || { echo "$$out"; exit 1; })
 	$(call verify_step,vet,go vet ./...)
 	$(call verify_step,test,$(MAKE) --no-print-directory test)
 	$(call verify_step,build,$(MAKE) --no-print-directory build)
