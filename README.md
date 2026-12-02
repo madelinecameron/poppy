@@ -82,5 +82,7 @@ go test ./...
 Tests run against real git repositories in temporary directories.
 
 `make verify` runs the format check, `go vet`, the tests, the build and a CLI
-smoke in a throwaway home. `make verify-full` adds the gitleaks scan that CI
-runs. Both write `.verify/summary.md` with each step's log beside it.
+smoke in a throwaway home. `make verify-full` adds the gitleaks scan. Both
+write `.verify/summary.md` with each step's log beside it. CI runs
+`make verify-full` on pushes to `main` and on pull requests
+(`.github/workflows/verify.yml`) and adds the summary to the job summary.
