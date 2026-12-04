@@ -23,7 +23,30 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: madelinecameron/factory/ci/release@main
+      # poppy is public and factory is private, and a public repo cannot use
+      # an action from a private one, so check factory out with the App token.
+      - name: Mint a factory token from PersonalCI
+        id: factory-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.PERSONALCI_APP_ID }}
+          private-key: ${{ secrets.PERSONALCI_PRIVATE_KEY }}
+          owner: madelinecameron
+          repositories: factory
+
+      - name: Check out the factory release action
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v6
+        with:
+          repository: madelinecameron/factory
+          ref: main
+          token: ${{ steps.factory-token.outputs.token }}
+          path: .factory
+          sparse-checkout: ci/release
+
+      - name: Keep the action checkout out of poppy's tree
+        run: echo .factory >> .git/info/exclude
+
+      - uses: ./.factory/ci/release
         with:
           tool: poppy
           app-id: ${{ secrets.PERSONALCI_APP_ID }}
