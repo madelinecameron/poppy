@@ -1,0 +1,30 @@
+name: Release
+
+# A feat or fix merged since the last tag tags the next version and opens a
+# dotfiles PR that pins it (madelinecameron/factory ci/release).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v6
+        with:
+          fetch-depth: 0
+
+      - uses: madelinecameron/factory/ci/release@main
+        with:
+          tool: poppy
+          app-id: ${{ secrets.PERSONALCI_APP_ID }}
+          private-key: ${{ secrets.PERSONALCI_PRIVATE_KEY }}
