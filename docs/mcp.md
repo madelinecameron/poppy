@@ -33,5 +33,14 @@ For any client that reads `.mcp.json`:
 }
 ```
 
+To serve over HTTP instead of stdio, pass `--addr`:
+
+```sh
+poppy mcp --addr 127.0.0.1:8801
+```
+
+Clients post JSON-RPC messages to `http://127.0.0.1:8801/mcp`; `GET /healthz`
+answers 200. See `internal/mcp/http.go`.
+
 Each tool call fetches the latest state from the hub first. If the hub is
 unreachable, the tool answers from the last state this machine has.

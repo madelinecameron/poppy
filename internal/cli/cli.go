@@ -46,6 +46,7 @@ commands:
               keep one houseparty deploy record read from stdin for the hub
 
   mcp         serve fleet state to agents over the Model Context Protocol
+              (stdio, or HTTP with --addr host:port)
   init        write a starter configuration file
   version     print the agent version
 
