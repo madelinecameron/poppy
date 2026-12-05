@@ -62,6 +62,21 @@ machine, and a machine that reported within `staleAfterSeconds` unless you pass
 
 Run `poppy` with no arguments for the full command list.
 
+### MCP over HTTP
+
+`poppy mcp` serves MCP over stdio. `poppy mcp --addr <host:port>` serves the
+same tools over HTTP instead: `POST /mcp` takes one JSON-RPC message and
+answers with one JSON response (202 and no body for a notification), and
+`GET /healthz` answers 200. It is stateless and binds the address you give.
+
+On the core machine it runs next to `poppy.service`, on loopback, for the
+foreman-vr world server to read the `sessions` tool:
+
+```sh
+poppy mcp --addr 127.0.0.1:8801
+# client URL: http://127.0.0.1:8801/mcp
+```
+
 ## Documentation
 
 - [Configuration](docs/configuration.md)

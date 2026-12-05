@@ -4,7 +4,8 @@
 //
 // The transport is newline-delimited JSON-RPC 2.0 over stdio, which the
 // protocol specifies for local servers. No dependency is needed for it, so
-// poppy stays a single self-contained binary.
+// poppy stays a single self-contained binary. Handler serves the same
+// messages over HTTP for clients on other processes or machines.
 package mcp
 
 import "encoding/json"
