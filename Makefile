@@ -35,7 +35,7 @@ define verify_fast
 	$(call verify_step,vet,go vet ./...)
 	$(call verify_step,test,$(MAKE) --no-print-directory test)
 	$(call verify_step,build,$(MAKE) --no-print-directory build)
-	$(call verify_step,smoke,set -e; p=$$PWD/$(VERIFY_DIR)/poppy; h=$$(mktemp -d); trap 'rm -rf $$h' EXIT; \
+	$(call verify_step,smoke,set -e; p=$(abspath $(VERIFY_DIR))/poppy; h=$$(mktemp -d); trap 'rm -rf $$h' EXIT; \
 		mkdir -p $$h/code && git -C $$h/code init -q smoke; \
 		$(SMOKE_ENV) $$p init; $(SMOKE_ENV) $$p scan; $(SMOKE_ENV) $$p status)
 endef
