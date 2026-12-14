@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/madelinecameron/poppy/internal/deploys"
@@ -83,7 +84,7 @@ func printDeploys(w io.Writer, list []model.Deploy, now time.Time) {
 	}
 	failed := 0
 	for _, d := range list {
-		if !d.OK {
+		if d.Failed() {
 			failed++
 		}
 	}
@@ -93,8 +94,25 @@ func printDeploys(w io.Writer, list []model.Deploy, now time.Time) {
 	t.setHeader("WHEN", "SERVICE", "RESULT", "REVISION", "TOOK", "MACHINE")
 	for _, d := range list {
 		result := paint(green, "ok")
-		if !d.OK {
+		switch {
+		case d.RolledBack:
+			result = paint(red, "rolled back")
+		case !d.OK:
 			result = paint(red, "failed")
+		case d.Watch != nil:
+			switch d.Watch.State {
+			case model.DeployWatching:
+				result = paint(dim, "watching")
+			case model.DeployWatchUnfinished:
+				result = paint(red, "watch unfinished")
+			case model.DeployWatchDone:
+				result = "watch " + strings.ReplaceAll(d.Watch.Result, "_", " ")
+				if d.Failed() {
+					result = paint(red, result)
+				} else {
+					result = paint(green, result)
+				}
+			}
 		}
 		rev := d.Revision
 		if len(rev) > 12 {

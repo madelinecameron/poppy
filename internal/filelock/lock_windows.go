@@ -1,6 +1,6 @@
 //go:build windows
 
-package sessions
+package filelock
 
 import (
 	"os"

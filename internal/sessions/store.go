@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/madelinecameron/poppy/internal/config"
+	"github.com/madelinecameron/poppy/internal/filelock"
 	"github.com/madelinecameron/poppy/internal/model"
 )
 
@@ -154,16 +155,5 @@ func save(dir string, s model.Session) error {
 // interleaving would drop a repository entry.
 func lock(dir, sessionID string) (func(), error) {
 	name := filepath.Join(dir, strings.TrimSuffix(FileName(sessionID), ".json")+".lock")
-	f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := lockFile(f); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() {
-		unlockFile(f)
-		f.Close()
-	}, nil
+	return filelock.Acquire(name)
 }

@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/madelinecameron/poppy/internal/config"
+	"github.com/madelinecameron/poppy/internal/filelock"
 	"github.com/madelinecameron/poppy/internal/model"
 )
 
@@ -45,9 +47,16 @@ func FileName(id string) string {
 
 // Parse reads one deploy record and checks it names what was deployed.
 func Parse(data []byte) (model.Deploy, error) {
-	var d model.Deploy
-	if err := json.Unmarshal(data, &d); err != nil {
-		return d, fmt.Errorf("deploy record: %w", err)
+	var record struct {
+		model.Deploy
+		Kind string `json:"kind,omitempty"`
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		return record.Deploy, fmt.Errorf("deploy record: %w", err)
+	}
+	d := record.Deploy
+	if record.Kind != "" {
+		return d, errors.New("deploy record must join the watch to its original attempt")
 	}
 	var missing []string
 	for name, v := range map[string]string{"id": d.ID, "project": d.Project, "env": d.Env, "service": d.Service} {
@@ -62,13 +71,97 @@ func Parse(data []byte) (model.Deploy, error) {
 		sort.Strings(missing)
 		return d, fmt.Errorf("deploy record has no %s", strings.Join(missing, ", "))
 	}
+	if w := d.Watch; w != nil {
+		if w.Until.IsZero() || w.Until.Before(d.Time) ||
+			(w.FinishedAt != nil && w.FinishedAt.Before(d.Time)) {
+			return d, errors.New("deploy watch has an invalid window or finish time")
+		}
+		if !validWatch(w) {
+			return d, errors.New("deploy watch has an invalid state or result")
+		}
+	}
 	return d, nil
 }
 
-// Save writes a deploy into dir and marks the store changed. Saving the same
-// id again replaces it.
+func validWatch(w *model.DeployWatch) bool {
+	switch w.State {
+	case model.DeployWatching, model.DeployWatchUnfinished:
+		return w.Result == "" && w.FinishedAt == nil
+	case model.DeployWatchDone:
+		return slices.Contains([]string{"passed", "failed", "rolled_back", "rollback_failed", "inconclusive"}, w.Result)
+	default:
+		return false
+	}
+}
+
+// Merge accepts a watch update for the original attempt without letting a
+// pending or older snapshot discard a known result.
+func Merge(previous, incoming model.Deploy) (model.Deploy, error) {
+	if previous.ID != incoming.ID || !previous.Time.Equal(incoming.Time) ||
+		previous.Project != incoming.Project || previous.Env != incoming.Env ||
+		previous.Service != incoming.Service {
+		return previous, fmt.Errorf("conflicting deploy attempt %q", incoming.ID)
+	}
+	if previous.WorkRef == "" {
+		previous.WorkRef = incoming.WorkRef
+	}
+	if previous.PRURL == "" {
+		previous.PRURL = incoming.PRURL
+	}
+	refs := slices.Clone(previous.WorkRefs)
+	if previous.WorkRef != "" && !slices.Contains(refs, previous.WorkRef) {
+		refs = append(refs, previous.WorkRef)
+	}
+	for _, ref := range incoming.WorkRefs {
+		if ref != "" && !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	if incoming.WorkRef != "" && !slices.Contains(refs, incoming.WorkRef) {
+		refs = append(refs, incoming.WorkRef)
+	}
+	previous.WorkRefs = refs
+	if newerWatch(previous.Watch, incoming.Watch) {
+		previous.Watch = incoming.Watch
+	}
+	return previous, nil
+}
+
+func newerWatch(previous, incoming *model.DeployWatch) bool {
+	switch {
+	case incoming == nil:
+		return false
+	case previous == nil:
+		return true
+	case previous.State == model.DeployWatchDone:
+		return incoming.State == model.DeployWatchDone && incoming.FinishedAt != nil &&
+			(previous.FinishedAt == nil || incoming.FinishedAt.After(*previous.FinishedAt))
+	case previous.State == model.DeployWatchUnfinished:
+		return incoming.State == model.DeployWatchDone
+	default:
+		return incoming.State != model.DeployWatching
+	}
+}
+
+// Save writes a deploy snapshot into dir and marks the store changed.
 func Save(dir string, d model.Deploy, now time.Time) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	unlock, err := filelock.Acquire(filepath.Join(dir, ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	path := filepath.Join(dir, FileName(d.ID))
+	if body, err := os.ReadFile(path); err == nil {
+		if previous, err := Parse(body); err == nil {
+			d, err = Merge(previous, d)
+			if err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	data, err := json.MarshalIndent(d, "", "  ")
@@ -87,7 +180,7 @@ func Save(dir string, d model.Deploy, now time.Time) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, FileName(d.ID))); err != nil {
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
 	marker := filepath.Join(dir, markerName)
