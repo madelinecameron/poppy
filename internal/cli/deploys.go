@@ -47,16 +47,25 @@ func runDeploys(ctx context.Context, args []string) error {
 	limit := fs.Int("limit", 0, "show at most this many, newest first")
 	asJSON := fs.Bool("json", false, "print JSON")
 	noPull := fs.Bool("no-pull", false, "skip fetching the latest fleet state")
+	requireFresh := fs.Bool("require-fresh", false, "fail unless the remote hub was fetched successfully")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	_, store, err := setupRead(ctx)
+	if *requireFresh && *noPull {
+		return errors.New("deploys: --require-fresh cannot be used with --no-pull")
+	}
+	cfg, store, err := setupRead(ctx)
 	if err != nil {
 		return err
 	}
+	if *requireFresh && (cfg.HubCopy() != "" || cfg.HubRemote == "") {
+		return errors.New("deploys: --require-fresh needs a direct remote hub")
+	}
 	if !*noPull {
-		store.Pull(ctx)
+		if err := store.Pull(ctx); err != nil && *requireFresh {
+			return fmt.Errorf("deploys: refresh hub: %w", err)
+		}
 	}
 	fleet, err := store.Fleet()
 	if err != nil {
