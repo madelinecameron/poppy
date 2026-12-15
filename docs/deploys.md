@@ -16,6 +16,18 @@ The record is houseparty's: who deployed, from which machine, whether it
 worked, how long it took, and the service's source repo, branch and the
 revision it ran afterwards.
 
+An update for a watched deploy carries the same `id` Houseparty assigned to
+the attempt, also called `history_id` in its Mailbox relay. Poppy keeps one
+record per attempt. The `ok` field describes the initial deploy. The `watch`
+field carries the state, deadline, and any final result, finish time and
+rollback revision. When the deadline passes with no result, the read shows
+`did_not_finish`. A later result can complete it. Pending updates and older
+results leave a newer completion intact.
+
+The optional `work_ref` and `work_refs` fields point to Factory work. The
+separate `pr_url` field identifies the deployed pull request. A snapshot from
+an older Houseparty can omit these fields and the watch.
+
 ## Reading
 
 ```sh
@@ -27,6 +39,7 @@ poppy deploys --env prod --service mailbox --limit 5
 
 `poppy status --json` carries the same records under each machine's `Deploys`.
 The MCP `deploys` tool gives agents the same list with the same filters.
+`--failed` includes failed deploys and unsuccessful or unfinished watches.
 
 ## Where things are
 

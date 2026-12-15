@@ -309,10 +309,28 @@ func (s *Store) writeSessions(machine string, records []model.Session) error {
 // locally disappears from the hub too.
 func (s *Store) writeDeploys(machine string, records []model.Deploy) error {
 	dir := filepath.Join(s.machineDir(machine), "deploys")
+	previous, err := deploys.List(dir)
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]model.Deploy, len(previous))
+	for _, d := range previous {
+		byID[d.ID] = d
+	}
+	merged := make([]model.Deploy, 0, len(records))
+	for _, d := range records {
+		if prior, ok := byID[d.ID]; ok {
+			d, err = deploys.Merge(prior, d)
+			if err != nil {
+				return err
+			}
+		}
+		merged = append(merged, d)
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	for _, d := range records {
+	for _, d := range merged {
 		if err := writeJSON(filepath.Join(dir, deploys.FileName(d.ID)), d); err != nil {
 			return err
 		}
@@ -328,6 +346,7 @@ func (s *Store) ReadDeploys(machine string) []model.Deploy {
 		return nil
 	}
 	var out []model.Deploy
+	now := time.Now()
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -340,7 +359,7 @@ func (s *Store) ReadDeploys(machine string) []model.Deploy {
 			if d.Machine == "" {
 				d.Machine = machine
 			}
-			out = append(out, d)
+			out = append(out, d.At(now))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })

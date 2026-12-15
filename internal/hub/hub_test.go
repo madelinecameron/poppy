@@ -538,3 +538,39 @@ func TestRetireRefusesANameThatIsAPath(t *testing.T) {
 		}
 	}
 }
+
+func TestDeployWatchRepublishKeepsCompletedAttempt(t *testing.T) {
+	ctx := context.Background()
+	remote := gittest.NewBare(t, Branch)
+	root := t.TempDir()
+	writer := openStore(t, filepath.Join(root, "writer"), remote)
+	stale := openStore(t, filepath.Join(root, "stale"), remote)
+	now := time.Now().UTC()
+	deploy := deployFor("attempt-1", now)
+	deploy.OK = true
+	deploy.WorkRef = "https://github.com/example/service/issues/31"
+	deploy.PRURL = "https://github.com/example/service/pull/43"
+	deploy.Watch = &model.DeployWatch{State: model.DeployWatching, Until: now.Add(time.Minute)}
+	completed := deploy
+	end := now.Add(time.Minute)
+	completed.Watch = &model.DeployWatch{
+		State: model.DeployWatchDone, Until: deploy.Watch.Until, FinishedAt: &end,
+		Result: "rollback_failed",
+	}
+	second := deployFor("attempt-2", now.Add(time.Second))
+	second.OK = true
+
+	if _, err := writer.PublishDeploys(ctx, "worker", []model.Deploy{completed, second}); err != nil {
+		t.Fatal(err)
+	}
+	deploy.WorkRef, deploy.PRURL = "", ""
+	if _, err := stale.PublishDeploys(ctx, "worker", []model.Deploy{deploy, second}); err != nil {
+		t.Fatal(err)
+	}
+	got := stale.ReadDeploys("worker")
+	if len(got) != 2 || got[0].ID != second.ID || got[1].ID != deploy.ID ||
+		got[1].Watch.Result != "rollback_failed" || got[1].WorkRef != completed.WorkRef ||
+		got[1].PRURL != completed.PRURL || !got[1].Failed() {
+		t.Fatalf("published attempts = %+v", got)
+	}
+}

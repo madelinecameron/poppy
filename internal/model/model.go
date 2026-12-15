@@ -556,22 +556,64 @@ func (f Fleet) Neighbours(self, repoID, name string, now time.Time, within time.
 // Deploy is one deploy of one service, as houseparty recorded it on the
 // machine that ran it. Stored at machines/<machine>/deploys/<id>.json.
 type Deploy struct {
-	ID       string        `json:"id"`
-	Time     time.Time     `json:"time"`
-	Project  string        `json:"project"`
-	Env      string        `json:"env"`
-	Service  string        `json:"service"`
-	Method   string        `json:"method,omitempty"`
-	Host     string        `json:"host,omitempty"`
-	OK       bool          `json:"ok"`
-	Error    string        `json:"error,omitempty"`
-	Duration time.Duration `json:"duration_ns"`
-	User     string        `json:"user,omitempty"`
-	Machine  string        `json:"machine,omitempty"`
-	Version  string        `json:"houseparty_version,omitempty"`
-	Repo     string        `json:"repo,omitempty"`
-	Branch   string        `json:"branch,omitempty"`
-	Revision string        `json:"revision,omitempty"`
+	ID           string        `json:"id"`
+	Time         time.Time     `json:"time"`
+	Project      string        `json:"project"`
+	Env          string        `json:"env"`
+	Service      string        `json:"service"`
+	Method       string        `json:"method,omitempty"`
+	Host         string        `json:"host,omitempty"`
+	OK           bool          `json:"ok"`
+	Error        string        `json:"error,omitempty"`
+	Duration     time.Duration `json:"duration_ns"`
+	User         string        `json:"user,omitempty"`
+	Machine      string        `json:"machine,omitempty"`
+	Version      string        `json:"houseparty_version,omitempty"`
+	Repo         string        `json:"repo,omitempty"`
+	Branch       string        `json:"branch,omitempty"`
+	Revision     string        `json:"revision,omitempty"`
+	WorkRef      string        `json:"work_ref,omitempty"`
+	WorkRefs     []string      `json:"work_refs,omitempty"`
+	PRURL        string        `json:"pr_url,omitempty"`
+	RolledBackTo string        `json:"rolled_back_to,omitempty"`
+	RolledBack   bool          `json:"rolled_back,omitempty"`
+	Watch        *DeployWatch  `json:"watch,omitempty"`
+}
+
+const (
+	DeployWatching        = "watching"
+	DeployWatchDone       = "done"
+	DeployWatchUnfinished = "did_not_finish"
+)
+
+// DeployWatch is Houseparty's watch for this attempt.
+type DeployWatch struct {
+	State        string     `json:"state"`
+	Until        time.Time  `json:"until"`
+	Result       string     `json:"result,omitempty"`
+	Reason       string     `json:"reason,omitempty"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	RolledBackTo string     `json:"rolled_back_to,omitempty"`
+}
+
+// At marks an expired watch unfinished even if the deploy process exited
+// before it could publish a result.
+func (d Deploy) At(now time.Time) Deploy {
+	if d.Watch != nil && d.Watch.State == DeployWatching && !now.Before(d.Watch.Until) {
+		watch := *d.Watch
+		watch.State = DeployWatchUnfinished
+		d.Watch = &watch
+	}
+	return d
+}
+
+// Failed includes the watch result when the initial deploy succeeded.
+func (d Deploy) Failed() bool {
+	if !d.OK {
+		return true
+	}
+	return d.Watch != nil && (d.Watch.State == DeployWatchUnfinished ||
+		(d.Watch.State == DeployWatchDone && d.Watch.Result != "passed"))
 }
 
 // Ref is the project/env/service the deploy targeted.
@@ -601,7 +643,7 @@ func (f DeployFilter) Matches(d Deploy) bool {
 	switch {
 	case d.Time.Before(f.Since):
 		return false
-	case f.Failed && d.OK:
+	case f.Failed && !d.Failed():
 		return false
 	}
 	for _, c := range [][2]string{
@@ -618,8 +660,10 @@ func (f DeployFilter) Matches(d Deploy) bool {
 // newest first.
 func (f Fleet) FilterDeploys(filter DeployFilter) []Deploy {
 	out := []Deploy{}
+	now := time.Now()
 	for _, m := range f.Machines {
 		for _, d := range m.Deploys {
+			d = d.At(now)
 			if filter.Matches(d) {
 				out = append(out, d)
 			}
