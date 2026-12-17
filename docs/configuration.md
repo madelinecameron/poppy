@@ -72,6 +72,8 @@ poppy scan                # scan once, now
 The daemon records its pid in `daemon.pid` in the data directory while it runs.
 When the service is installed, `--status` asks launchd or systemd instead and
 says which one runs the daemon, for example `running under launchd (pid 47889)`.
+If launchd or systemd cannot be asked, for example with no systemd user bus,
+`--status` reads the pidfile instead.
 `--stop` does not stop an installed service, because the service manager would
 start it again; use `--uninstall`. See `internal/cli/ops.go`.
 

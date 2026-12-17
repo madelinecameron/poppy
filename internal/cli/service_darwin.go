@@ -70,14 +70,16 @@ var (
 )
 
 // serviceDaemon reports whether the launchd agent is installed and the pid
-// launchd runs it as, or 0 when it is not running.
+// launchd runs it as, or 0 when it is not running. When launchctl print fails
+// it falls back to the pidfile the daemon writes.
 func serviceDaemon() (manager string, pid int, installed bool) {
 	if _, err := os.Stat(launchAgentPath()); err != nil {
 		return "", 0, false
 	}
 	out, err := launchctl("print", "gui/"+strconv.Itoa(os.Getuid())+"/"+serviceLabel)
 	if err != nil {
-		return "launchd", 0, true
+		pid, _ = runningDaemon()
+		return "launchd", pid, true
 	}
 	return "launchd", launchdPid(out), true
 }

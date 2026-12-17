@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -61,5 +62,30 @@ func TestStopRefusesAnInstalledService(t *testing.T) {
 	err := stopDaemon()
 	if err == nil || !strings.Contains(err.Error(), "--uninstall") {
 		t.Fatalf("stop = %v, want a pointer to --uninstall", err)
+	}
+}
+
+// With no user bus systemctl fails; status must not call a daemon that the
+// pidfile shows alive stopped.
+func TestStatusFallsBackToPidfileWhenSystemctlFails(t *testing.T) {
+	dir := isolate(t)
+	fakeSystemd(t, "0")
+	systemctlMainPID = func() ([]byte, error) { return nil, errors.New("Failed to connect to bus") }
+	if err := os.WriteFile(filepath.Join(dir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, daemonStatus)
+	if want := "running under systemd (pid " + strconv.Itoa(os.Getpid()) + ")"; !strings.Contains(out, want) {
+		t.Errorf("status = %q, want %q", out, want)
+	}
+}
+
+func TestStatusReportsStoppedWhenSystemctlFailsWithoutPidfile(t *testing.T) {
+	isolate(t)
+	fakeSystemd(t, "0")
+	systemctlMainPID = func() ([]byte, error) { return nil, errors.New("Failed to connect to bus") }
+	out := captureStdout(t, daemonStatus)
+	if !strings.Contains(out, "installed under systemd but not running") {
+		t.Errorf("status = %q", out)
 	}
 }
