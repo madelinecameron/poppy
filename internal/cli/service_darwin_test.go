@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -141,5 +142,28 @@ func TestStatusReportsLaunchdDaemonWithoutPidfile(t *testing.T) {
 	out := captureStdout(t, daemonStatus)
 	if !strings.Contains(out, "running under launchd (pid 47889)") {
 		t.Errorf("status = %q", out)
+	}
+}
+
+func TestStatusFallsBackToPidfileWhenLaunchctlFails(t *testing.T) {
+	dir := isolate(t)
+	t.Setenv("HOME", t.TempDir())
+	path := launchAgentPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(renderPlist("/usr/local/bin/poppy", "/tmp/x.log")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := launchctl
+	launchctl = func(args ...string) ([]byte, error) { return nil, errors.New("exit status 113") }
+	t.Cleanup(func() { launchctl = old })
+
+	out := captureStdout(t, daemonStatus)
+	if want := "running under launchd (pid " + strconv.Itoa(os.Getpid()) + ")"; !strings.Contains(out, want) {
+		t.Errorf("status = %q, want %q", out, want)
 	}
 }

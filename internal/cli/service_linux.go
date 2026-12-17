@@ -83,14 +83,16 @@ var systemctlMainPID = func() ([]byte, error) {
 }
 
 // serviceDaemon reports whether the systemd user unit is installed and its
-// main pid, or 0 when it is not running.
+// main pid, or 0 when it is not running. When systemd cannot be asked (no user
+// bus, for example) it falls back to the pidfile the daemon writes.
 func serviceDaemon() (manager string, pid int, installed bool) {
 	if _, err := os.Stat(systemdUnitPath()); err != nil {
 		return "", 0, false
 	}
 	out, err := systemctlMainPID()
 	if err != nil {
-		return "systemd", 0, true
+		pid, _ = runningDaemon()
+		return "systemd", pid, true
 	}
 	pid, _ = strconv.Atoi(strings.TrimSpace(string(out)))
 	return "systemd", pid, true
