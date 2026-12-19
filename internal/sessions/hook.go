@@ -55,10 +55,11 @@ func ValidHarness(h string) bool { return h == Claude || h == Codex }
 // send the same field names; anything else in the object is ignored, and any
 // of these may be absent.
 type Payload struct {
-	SessionID      string `json:"session_id"`
-	TranscriptPath string `json:"transcript_path"`
-	Cwd            string `json:"cwd"`
-	Event          string `json:"hook_event_name"`
+	NativeSessionID string `json:"-"`
+	SessionID       string `json:"session_id"`
+	TranscriptPath  string `json:"transcript_path"`
+	Cwd             string `json:"cwd"`
+	Event           string `json:"hook_event_name"`
 	// Source says why a session started: startup, resume, or clear.
 	Source string `json:"source"`
 }
@@ -120,6 +121,9 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 
 	if !found {
 		rec = model.Session{SessionID: p.SessionID, FirstSeen: now}
+	}
+	if p.NativeSessionID != "" && p.NativeSessionID != p.SessionID {
+		rec.NativeSessionID = p.NativeSessionID
 	}
 	rec.Schema = model.SchemaVersion
 	rec.Harness = h.Harness
@@ -225,7 +229,7 @@ func headCommit(ctx context.Context, top string) string {
 // branch, a mailbox address, an end, or a new transcript. A later LastSeen
 // alone is not one; it rides the regular scan.
 func material(before, after model.Session) bool {
-	if before.Mailbox != after.Mailbox ||
+	if before.NativeSessionID != after.NativeSessionID || before.Mailbox != after.Mailbox ||
 		before.TranscriptPath != after.TranscriptPath ||
 		(before.Ended == nil) != (after.Ended == nil) ||
 		len(before.Repos) != len(after.Repos) ||

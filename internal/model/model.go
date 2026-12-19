@@ -400,11 +400,12 @@ func absenceRank(s hubcheck.Status) int {
 // It is written first on the machine itself by the harness's hook, then
 // published by the agent, which fills in Machine and each repository's RepoID.
 type Session struct {
-	Schema         int    `json:"schema"`
-	Machine        string `json:"machine,omitempty"`
-	Harness        string `json:"harness"`
-	SessionID      string `json:"sessionId"`
-	TranscriptPath string `json:"transcriptPath,omitempty"`
+	Schema          int    `json:"schema"`
+	Machine         string `json:"machine,omitempty"`
+	Harness         string `json:"harness"`
+	SessionID       string `json:"sessionId"`
+	NativeSessionID string `json:"nativeSessionId,omitempty"`
+	TranscriptPath  string `json:"transcriptPath,omitempty"`
 	// Mailbox is the address another agent sends mail to in order to reach
 	// this session. It is looked up when the session starts and is empty when
 	// mailbox is not configured or did not answer.
