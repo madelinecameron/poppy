@@ -449,24 +449,25 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		LastSeen  time.Time `json:"lastSeen"`
 	}
 	type sessionView struct {
-		Machine        string     `json:"machine"`
-		Harness        string     `json:"harness"`
-		SessionID      string     `json:"sessionId"`
-		Mailbox        string     `json:"mailbox,omitempty"`
-		Active         bool       `json:"active"`
-		FirstSeen      time.Time  `json:"firstSeen"`
-		LastSeen       time.Time  `json:"lastSeen"`
-		LastSeenAgo    string     `json:"lastSeenAgo"`
-		Ended          *time.Time `json:"ended,omitempty"`
-		TranscriptPath string     `json:"transcriptPath,omitempty"`
-		Status         string     `json:"status,omitempty"`
-		StatusSet      *time.Time `json:"statusSet,omitempty"`
-		Repos          []repoView `json:"repos"`
+		Machine         string     `json:"machine"`
+		Harness         string     `json:"harness"`
+		SessionID       string     `json:"sessionId"`
+		NativeSessionID string     `json:"nativeSessionId,omitempty"`
+		Mailbox         string     `json:"mailbox,omitempty"`
+		Active          bool       `json:"active"`
+		FirstSeen       time.Time  `json:"firstSeen"`
+		LastSeen        time.Time  `json:"lastSeen"`
+		LastSeenAgo     string     `json:"lastSeenAgo"`
+		Ended           *time.Time `json:"ended,omitempty"`
+		TranscriptPath  string     `json:"transcriptPath,omitempty"`
+		Status          string     `json:"status,omitempty"`
+		StatusSet       *time.Time `json:"statusSet,omitempty"`
+		Repos           []repoView `json:"repos"`
 	}
 	views := []sessionView{}
 	for _, sess := range fleet.Sessions(filter) {
 		v := sessionView{
-			Machine: sess.Machine, Harness: sess.Harness, SessionID: sess.SessionID,
+			Machine: sess.Machine, Harness: sess.Harness, SessionID: sess.SessionID, NativeSessionID: sess.NativeSessionID,
 			Mailbox: sess.Mailbox, Active: sess.Active(now, within),
 			FirstSeen: sess.FirstSeen, LastSeen: sess.LastSeen,
 			LastSeenAgo: relative(now.Sub(sess.LastSeen)),

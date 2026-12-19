@@ -163,7 +163,15 @@ func TestCodexSessionHookLooksUpTheMailboxSessionFromItsEnvironment(t *testing.T
 	if gotSession != "0b9e7c1a-launch" {
 		t.Errorf("codex whoami session = %q, want MAILBOX_SESSION", gotSession)
 	}
-	rec, _, _ := sessions.Load(filepath.Join(dir, "sessions"), "codex-thread")
+	runHook(t, `{"session_id":"codex-thread","hook_event_name":"UserPromptSubmit"}`, "session-hook", "codex")
+	store := filepath.Join(dir, "sessions")
+	if _, found, err := sessions.Load(store, "codex-thread"); err != nil || found {
+		t.Fatalf("unexpected native entry: %v, %v", found, err)
+	}
+	rec, found, err := sessions.Load(store, "0b9e7c1a-launch")
+	if err != nil || !found || rec.NativeSessionID != "codex-thread" || rec.LastEvent != "UserPromptSubmit" {
+		t.Fatalf("launch record: %+v, %v", rec, err)
+	}
 	if rec.Mailbox != "k9.0b9e7c1a-launch" {
 		t.Errorf("codex mailbox = %q", rec.Mailbox)
 	}

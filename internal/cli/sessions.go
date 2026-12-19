@@ -66,6 +66,8 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 		cfg = config.Defaults()
 	}
 
+	payload.NativeSessionID = payload.SessionID
+	payload.SessionID = sessions.MailboxSession(args[0], payload.SessionID, os.Getenv)
 	h := sessions.Hook{Harness: args[0], Dir: sessions.Dir()}
 	if url := cfg.MailboxURL(); url != "" {
 		h.Address = func(ctx context.Context, sessionID string) (string, error) {
@@ -73,7 +75,7 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 			if token == "" {
 				return "", errors.New("no MAILBOX_TOKEN in the environment or " + sessions.SecretsPath(os.Getenv))
 			}
-			return sessions.Whoami(ctx, nil, url, token, sessions.MailboxSession(args[0], sessionID, os.Getenv))
+			return sessions.Whoami(ctx, nil, url, token, sessionID)
 		}
 	}
 	return errors.Join(cfgErr, h.Handle(ctx, payload))
