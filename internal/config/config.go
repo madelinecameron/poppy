@@ -103,8 +103,14 @@ type HubCheck struct {
 	// A restart of the hub host runs the fsck whatever this says, because a
 	// restart mid-write is the condition that produced the corruption.
 	FsckIntervalSeconds int `json:"fsckIntervalSeconds,omitempty"`
-	// TimeoutSeconds bounds one check.
+	// TimeoutSeconds bounds a check that runs the zero-length sweep alone,
+	// which is a cycle inside fsckIntervalSeconds with no host restart.
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// FullTimeoutSeconds bounds a check that also runs the full fsck,
+	// including one a host restart forced. Absent in a configuration written
+	// before it existed, and then the default applies. The hub host stops its
+	// fsck a little before this bound so the report still arrives.
+	FullTimeoutSeconds int `json:"fullTimeoutSeconds,omitempty"`
 }
 
 // Secrets configures the credential scanner. Every bound is explicit: a scan
@@ -186,8 +192,9 @@ func Defaults() Config {
 			KeepDailyHours: 90 * 24,
 		},
 		HubCheck: HubCheck{
-			Enabled:        true,
-			TimeoutSeconds: int(hubcheck.DefaultTimeout.Seconds()),
+			Enabled:            true,
+			TimeoutSeconds:     int(hubcheck.DefaultTimeout.Seconds()),
+			FullTimeoutSeconds: int(hubcheck.DefaultFullTimeout.Seconds()),
 		},
 		Secrets: Secrets{
 			Enabled:            true,
@@ -371,9 +378,8 @@ func (c Config) withDefaults() Config {
 	if c.Secrets.TimeoutSeconds <= 0 {
 		c.Secrets.TimeoutSeconds = d.Secrets.TimeoutSeconds
 	}
-	if c.HubCheck.TimeoutSeconds <= 0 {
-		c.HubCheck.TimeoutSeconds = d.HubCheck.TimeoutSeconds
-	}
+	c.HubCheck.TimeoutSeconds = hubCheckSeconds(c.HubCheck.TimeoutSeconds, d.HubCheck.TimeoutSeconds)
+	c.HubCheck.FullTimeoutSeconds = hubCheckSeconds(c.HubCheck.FullTimeoutSeconds, d.HubCheck.FullTimeoutSeconds)
 	return c
 }
 
@@ -385,9 +391,10 @@ func (c Config) withDefaults() Config {
 // not arrive at a reader as the same silence.
 func (c Config) HubCheckTarget() (hubcheck.Options, string) {
 	opts := hubcheck.Options{
-		Repo:    c.HubCheck.Repo,
-		Host:    c.HubCheck.Host,
-		Timeout: time.Duration(c.HubCheck.TimeoutSeconds) * time.Second,
+		Repo:        c.HubCheck.Repo,
+		Host:        c.HubCheck.Host,
+		Timeout:     time.Duration(hubCheckSeconds(c.HubCheck.TimeoutSeconds, 0)) * time.Second,
+		FullTimeout: time.Duration(hubCheckSeconds(c.HubCheck.FullTimeoutSeconds, 0)) * time.Second,
 	}
 	if opts.Repo == "" {
 		opts.Repo = hubcheck.RepoPathFromRemote(c.HubRemote)
@@ -402,6 +409,16 @@ func (c Config) HubCheckTarget() (hubcheck.Options, string) {
 		}
 	}
 	return opts, ""
+}
+
+// hubCheckSeconds replaces a hub check bound that is zero or negative with
+// def, and caps one longer than hubcheck.MaxTimeout so it cannot overflow into
+// no deadline at all.
+func hubCheckSeconds(seconds, def int) int {
+	if seconds <= 0 {
+		return def
+	}
+	return min(seconds, int(hubcheck.MaxTimeout.Seconds()))
 }
 
 // remoteIsElsewhere reports whether the hub lives on another machine, which is

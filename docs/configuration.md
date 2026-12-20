@@ -51,7 +51,8 @@ publishes it on the next successful cycle.
 | `hubCheck.host` | SSH target on the hub machine with a normal shell. Empty uses `snapshot.mirror.host`. |
 | `hubCheck.repo` | Path of the hub repository on that machine. Empty derives it from `hubRemote`. |
 | `hubCheck.fsckIntervalSeconds` | Shortest gap between full `git fsck` runs. Default 0, every cycle. |
-| `hubCheck.timeoutSeconds` | Time limit for one check. Default 120. |
+| `hubCheck.fullTimeoutSeconds` | Time limit for a check that runs the full `git fsck`, including one a hub restart forced. Default 600. See [time limits](hub-check.md#time-limits). |
+| `hubCheck.timeoutSeconds` | Time limit for a check that runs only the zero-length search. Default 120. |
 | `mailbox.url` | Mailbox server that session hooks ask for each session's address. `MAILBOX_URL` overrides it. Empty skips the lookup. See [Agent sessions](sessions.md). |
 
 `node_modules`, `vendor`, `.venv`, `target`, and similar directories are always

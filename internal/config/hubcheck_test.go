@@ -1,8 +1,13 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/madelinecameron/poppy/internal/hubcheck"
 )
 
 func TestHubCheckTargetTakesTheRepositoryFromTheHubRemote(t *testing.T) {
@@ -86,7 +91,52 @@ func TestTheCheckIsOnByDefault(t *testing.T) {
 	if !Defaults().HubCheck.Enabled {
 		t.Error("a fleet that has to opt in to noticing corruption will not notice it")
 	}
+	if Defaults().HubCheck.FullTimeoutSeconds != 600 {
+		t.Errorf("default fullTimeoutSeconds = %d, want the documented 600", Defaults().HubCheck.FullTimeoutSeconds)
+	}
 	if Defaults().HubCheck.FsckIntervalSeconds != 0 {
 		t.Error("the default fsck cadence is not poppy's own scan cadence")
+	}
+}
+
+func TestAConfigWrittenBeforeTheFullBoundGetsItsDefault(t *testing.T) {
+	// What poppy init wrote before fullTimeoutSeconds existed.
+	path := filepath.Join(t.TempDir(), "config.json")
+	old := `{"machine": "laptop", "hubCheck": {"enabled": true, "timeoutSeconds": 120}}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("POPPY_CONFIG", path)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.HubCheck.TimeoutSeconds != 120 || cfg.HubCheck.FullTimeoutSeconds != 600 {
+		t.Errorf("timeoutSeconds %d, fullTimeoutSeconds %d, want 120 and 600",
+			cfg.HubCheck.TimeoutSeconds, cfg.HubCheck.FullTimeoutSeconds)
+	}
+}
+
+func TestHubCheckBoundsReachTheCheck(t *testing.T) {
+	for name, c := range map[string]struct {
+		in          HubCheck
+		sweep, full time.Duration
+	}{
+		"overridden":       {HubCheck{TimeoutSeconds: 45, FullTimeoutSeconds: 1800}, 45 * time.Second, 30 * time.Minute},
+		"unset":            {HubCheck{}, hubcheck.DefaultTimeout, hubcheck.DefaultFullTimeout},
+		"negative":         {HubCheck{TimeoutSeconds: -1, FullTimeoutSeconds: -600}, hubcheck.DefaultTimeout, hubcheck.DefaultFullTimeout},
+		"beyond the limit": {HubCheck{TimeoutSeconds: 1 << 62, FullTimeoutSeconds: 1 << 62}, hubcheck.MaxTimeout, hubcheck.MaxTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := Config{HubRemote: "/srv/hub.git", HubCheck: c.in}.withDefaults()
+
+			opts, _ := cfg.HubCheckTarget()
+
+			if opts.Timeout != c.sweep || opts.FullTimeout != c.full {
+				t.Errorf("timeout %s, full %s, want %s and %s", opts.Timeout, opts.FullTimeout, c.sweep, c.full)
+			}
+		})
 	}
 }

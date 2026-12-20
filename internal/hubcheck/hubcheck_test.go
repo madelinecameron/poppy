@@ -262,7 +262,7 @@ func TestATruncatedReportIsTreatedAsNotRun(t *testing.T) {
 func TestACheckThatCouldNotBeRunAtAllIsFailed(t *testing.T) {
 	// A timeout that expires before the shell can start is the cheapest
 	// deterministic stand-in for an unreachable hub host.
-	r := Run(context.Background(), Options{Repo: scratchHub(t), Fsck: true, Timeout: time.Nanosecond})
+	r := Run(context.Background(), Options{Repo: scratchHub(t), Fsck: true, Timeout: time.Nanosecond, FullTimeout: time.Nanosecond})
 
 	if r.Verdict() != StatusFailed {
 		t.Fatalf("verdict = %s, want failed", r.Verdict())
