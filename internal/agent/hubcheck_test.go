@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -94,6 +97,7 @@ func TestTheFsckIsDueWheneverThereIsNothingToSayItRanRecently(t *testing.T) {
 		"within the interval":        {recent, time.Hour, false},
 		"older than the interval":    {&hubcheck.Result{CheckedAt: now.Add(-2 * time.Hour), Fsck: hubcheck.Check{Status: hubcheck.StatusClean}}, time.Hour, true},
 		"previous fsck found things": {&hubcheck.Result{CheckedAt: now.Add(-time.Minute), Fsck: hubcheck.Check{Status: hubcheck.StatusFound}}, time.Hour, true},
+		"previous fsck timed out":    {&hubcheck.Result{CheckedAt: now.Add(-time.Minute), TimedOut: true, Fsck: hubcheck.Check{Status: hubcheck.StatusFailed}}, time.Hour, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			due, reason := fsckDue(c.prev, c.interval, now)
@@ -128,5 +132,40 @@ func TestASkippedFsckLeavesTheVerdictOffClean(t *testing.T) {
 	}
 	if result.Verdict() == hubcheck.StatusClean {
 		t.Error("the verdict is clean while the fsck did not run this cycle")
+	}
+}
+
+func TestTheConfiguredFullBoundStopsTheCycleCheck(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the check runs a POSIX shell script")
+	}
+	hub := scratchHub(t)
+	// A stand-in git whose fsck outlasts the bound. The repository is real;
+	// only the fsck is slow.
+	dir := t.TempDir()
+	fake := "#!/bin/sh\ncase \"$*\" in *fsck*) exec sleep 30 ;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	a := &Agent{
+		Config: config.Config{
+			HubRemote: hub,
+			HubCheck:  config.HubCheck{Enabled: true, TimeoutSeconds: 1, FullTimeoutSeconds: 2},
+		},
+		Log: quietLogger(),
+	}
+
+	start := time.Now()
+	result := a.checkHub(context.Background(), nil)
+
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("took %s; fullTimeoutSeconds did not reach the check", took)
+	}
+	if !result.TimedOut || result.Verdict() == hubcheck.StatusClean {
+		t.Errorf("timedOut %v, verdict %s, want a timed-out check that is not clean", result.TimedOut, result.Verdict())
+	}
+	if due, _ := fsckDue(result, time.Hour, time.Now()); !due {
+		t.Error("the fsck that timed out is not retried next cycle")
 	}
 }

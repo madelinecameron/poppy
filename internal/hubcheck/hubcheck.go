@@ -15,21 +15,45 @@
 package hubcheck
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/madelinecameron/poppy/internal/shell"
 )
 
-// DefaultTimeout bounds one whole check. A full --strict fsck of a 136MB
-// hub measured 16.5s, so the bound is generous enough that a slow run is
-// reported as what it found rather than as a timeout.
+// DefaultTimeout bounds a check that runs the zero-length sweep alone. The
+// sweep only lists files, so a run that takes this long is stuck rather than
+// slow.
 const DefaultTimeout = 2 * time.Minute
+
+// DefaultFullTimeout bounds a check that also runs the full fsck. A --strict
+// fsck of the 136MB hub took 16.5s, and of a 2.6GB copy over three minutes,
+// which the old two-minute bound cut off before it could say anything.
+const DefaultFullTimeout = 10 * time.Minute
+
+// MaxTimeout is the longest either bound may be. It keeps a configured value
+// from overflowing a time.Duration, which would read as no deadline at all.
+const MaxTimeout = 24 * time.Hour
+
+// fsckGrace is how much of the full bound the remote fsck leaves unused, at
+// most. The script stops its own fsck that much before poppy gives up on the
+// connection, so a slow fsck comes back as a complete report that says it
+// timed out, with the sweep's findings intact, rather than as a cut-off one.
+const fsckGrace = 20 * time.Second
+
+// forcedLine is the line the script prints when a restart of the hub host
+// forces a full fsck the caller did not ask for. Run extends its deadline to
+// the full bound when it sees it.
+const forcedLine = "fsck-detail forced: the hub host restarted since the last check"
 
 // connectTimeoutSeconds bounds how long ssh waits to reach a hub host that is
 // not answering. The check runs inside the scan cycle, so a host that is down
@@ -120,6 +144,11 @@ type Result struct {
 	// there were before Zero was bounded.
 	Zero      []string `json:"zero,omitempty"`
 	ZeroCount int      `json:"zeroCount"`
+
+	// TimedOut reports that a deadline stopped the check: poppy's own, or the
+	// script's bound on the fsck. A check that timed out is never clean; what
+	// it did finish (a sweep that found zero-length files) is still reported.
+	TimedOut bool `json:"timedOut,omitempty"`
 }
 
 // NotRun returns a Result for a check that never reached the repository, with
@@ -183,8 +212,34 @@ type Options struct {
 	// PrevBoot is the host boot recorded by the previous check. When the host
 	// has restarted since, the fsck runs whatever Fsck says.
 	PrevBoot string
-	// Timeout bounds the whole check.
+	// Timeout bounds a check that runs the sweep alone. Zero uses
+	// DefaultTimeout.
 	Timeout time.Duration
+	// FullTimeout bounds a check that runs the fsck, whether Fsck asked for
+	// it or a host restart forced it. Zero uses DefaultFullTimeout. Timeout
+	// is never longer than this.
+	FullTimeout time.Duration
+}
+
+// bounds returns the sweep-alone and full deadlines opts asks for, with zero
+// and out-of-range values replaced.
+func (opts Options) bounds() (sweep, full time.Duration) {
+	sweep, full = opts.Timeout, opts.FullTimeout
+	if sweep <= 0 {
+		sweep = DefaultTimeout
+	}
+	if full <= 0 {
+		full = DefaultFullTimeout
+	}
+	full = min(full, MaxTimeout)
+	return min(sweep, full), full
+}
+
+// fsckBudget is how long the script lets the fsck run, counted from the
+// script's start: the full bound less a grace of a fifth of it, at most
+// fsckGrace, and never under one second.
+func fsckBudget(full time.Duration) int {
+	return max(1, int((full - min(full/5, fsckGrace)).Seconds()))
 }
 
 // Run performs the check and returns what it found.
@@ -205,22 +260,81 @@ func Run(ctx context.Context, opts Options) *Result {
 		return r
 	}
 
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
+	sweepBound, fullBound := opts.bounds()
+	initial := sweepBound
+	if opts.Fsck {
+		initial = fullBound
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
-	out, err := exec.CommandContext(ctx, name(opts.Host), args(opts)...).Output()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var timedOut atomic.Bool
+	deadline := time.AfterFunc(initial, func() {
+		timedOut.Store(true)
+		cancel()
+	})
+	defer deadline.Stop()
+	start := time.Now()
+
+	cmd := exec.CommandContext(ctx, name(opts.Host), args(opts, fsckBudget(fullBound))...)
+	// Cancelling kills ssh or sh. WaitDelay stops a child that kept the output
+	// open from holding Run past its deadline.
+	cmd.WaitDelay = 5 * time.Second
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
 	if err != nil {
-		r.Reason = execReason(opts.Host, err)
+		r.Reason = execReason(opts.Host, err, "")
 		r.Sweep.Status = StatusFailed
 		r.Fsck.Status = StatusFailed
 		return r
 	}
 
-	parse(r, string(out))
+	var out strings.Builder
+	lines := bufio.NewScanner(stdout)
+	lines.Buffer(make([]byte, 64*1024), 1024*1024)
+	for lines.Scan() {
+		line := lines.Text()
+		out.WriteString(line)
+		out.WriteByte('\n')
+		// A restart forces the fsck on the hub host, so the check that began
+		// with the sweep's bound gets the full one. Stop fails when the
+		// deadline has already fired, and then it stays fired.
+		if !opts.Fsck && line == forcedLine && deadline.Stop() {
+			deadline.Reset(fullBound - time.Since(start))
+		}
+	}
+	_, _ = io.Copy(io.Discard, stdout)
+	err = cmd.Wait()
+
+	// A complete report that arrived just as the deadline fired is still a
+	// complete report. Anything less after a timeout is a timeout, never a
+	// clean hub and never a transport failure.
+	complete := false
+	if err == nil || timedOut.Load() {
+		complete = parse(r, out.String())
+	}
+	switch {
+	case timedOut.Load() && !complete:
+		bound := sweepBound
+		if opts.Fsck || strings.Contains(out.String(), forcedLine) {
+			bound = fullBound
+		}
+		r.TimedOut = true
+		if r.Sweep.Status != StatusFound {
+			r.Reason = fmt.Sprintf("the check did not finish within %s and was stopped; it is not a clean result", bound)
+		}
+		return r
+	case err != nil && !complete:
+		r.Reason = execReason(opts.Host, err, stderr.String())
+		r.Sweep.Status = StatusFailed
+		r.Fsck.Status = StatusFailed
+		return r
+	}
+
 	if !opts.Fsck && r.Fsck.Status == StatusSkipped && opts.FsckSkipReason != "" {
 		r.Fsck.Detail = []string{opts.FsckSkipReason}
 	}
@@ -234,8 +348,8 @@ func name(host string) string {
 	return "ssh"
 }
 
-func args(opts Options) []string {
-	script := Script(opts.Repo, opts.Fsck, opts.PrevBoot)
+func args(opts Options, fsckSeconds int) []string {
+	script := script(opts.Repo, opts.Fsck, opts.PrevBoot, fsckSeconds)
 	if opts.Host == "" {
 		return []string{"-c", script}
 	}
@@ -252,14 +366,14 @@ func args(opts Options) []string {
 	}
 }
 
-func execReason(host string, err error) string {
+func execReason(host string, err error, stderr string) string {
 	where := "on this machine"
 	if host != "" {
 		where = "on " + host
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		if msg := strings.TrimSpace(string(exit.Stderr)); msg != "" {
+		if msg := strings.TrimSpace(stderr); msg != "" {
 			line, _, _ := strings.Cut(msg, "\n")
 			return fmt.Sprintf("could not run the check %s: %s", where, line)
 		}
@@ -274,7 +388,9 @@ func execReason(host string, err error) string {
 // otherwise arrives as a short but well-formed report, and a report that ends
 // early after a clean sweep line would read as a clean hub. Refusing anything
 // without its sentinel is what makes a truncated answer an absent one.
-func parse(r *Result, out string) {
+//
+// It reports whether the report was complete.
+func parse(r *Result, out string) bool {
 	var (
 		sawHeader bool
 		sawEnd    bool
@@ -304,22 +420,37 @@ func parse(r *Result, out string) {
 			r.Sweep.Detail = append(r.Sweep.Detail, value)
 		case "fsck-detail":
 			r.Fsck.Detail = append(r.Fsck.Detail, value)
+		case "timeout":
+			r.TimedOut = true
 		}
 	}
 
 	if !sawHeader || !sawEnd {
 		r.Reason = "the check produced no complete report; treating it as not run"
-		r.Sweep = Check{Status: StatusFailed}
 		r.Fsck = Check{Status: StatusFailed}
+		// A sweep that got as far as finding zero-length files found them,
+		// however the report ended; the list may be short, never wrong. Any
+		// other partial answer, a clean sweep above all, counts for nothing.
+		if sawHeader && r.Sweep.Status == StatusFound && r.ZeroCount > 0 {
+			r.Sweep.Detail = nil
+			r.Sweep.Truncated = r.ZeroCount > len(r.Zero)
+			r.Reason = fmt.Sprintf("%d zero-length file(s) in the object store; the rest of the check did not finish", r.ZeroCount)
+			return false
+		}
+		r.Sweep = Check{Status: StatusFailed}
 		r.Zero = nil
 		r.ZeroCount = 0
-		return
+		return false
 	}
 
 	r.Sweep.Truncated = r.ZeroCount > len(r.Zero)
-	if r.Sweep.Status == StatusFound {
+	switch {
+	case r.Sweep.Status == StatusFound:
 		r.Reason = fmt.Sprintf("%d zero-length file(s) in the object store", r.ZeroCount)
+	case r.TimedOut:
+		r.Reason = "the full fsck did not finish in time and was stopped; raise hubCheck.fullTimeoutSeconds for a hub this size"
 	}
+	return true
 }
 
 // Script is the check, as one POSIX shell script.
@@ -328,12 +459,22 @@ func parse(r *Result, out string) {
 // reached over ssh, and one round trip that returns everything is the only
 // shape in which "the connection died halfway" is distinguishable from "the
 // repository is fine". See parse.
+//
+// The script stops the fsck itself after fsckSeconds from its start, and
+// reports that as a timeout. Killing ssh does not stop a command already
+// running on the hub host, so without this a slow fsck would outlive the check
+// that started it and overlap the next one.
 func Script(repo string, fsck bool, prevBoot string) string {
+	return script(repo, fsck, prevBoot, fsckBudget(DefaultFullTimeout))
+}
+
+func script(repo string, fsck bool, prevBoot string, fsckSeconds int) string {
 	want := "0"
 	if fsck {
 		want = "1"
 	}
 	return fmt.Sprintf(`set -u
+start=$(date +%%s)
 repo=%s
 case $repo in
   "~/"*) repo="$HOME/${repo#"~/"}" ;;
@@ -348,6 +489,7 @@ case $repo in
 esac
 want_fsck=%s
 prev_boot=%s
+fsck_seconds=%d
 
 emit() {
   while IFS= read -r line; do
@@ -410,16 +552,31 @@ elif ! git --git-dir="$repo" rev-parse --git-dir >/dev/null 2>&1; then
   printf 'fsck failed\n'
   printf 'fsck-detail %%s is not a git repository this account can read\n' "$repo"
 else
-  if out=$(git --git-dir="$repo" fsck --full --strict 2>&1); then
+  left=$((fsck_seconds - ($(date +%%s) - start)))
+  [ "$left" -lt 1 ] && left=1
+  tmp=$(mktemp "${TMPDIR:-/tmp}/poppy-hubcheck.XXXXXX")
+  git --git-dir="$repo" fsck --full --strict >"$tmp" 2>&1 &
+  pid=$!
+  # The watchdog stops the fsck at its bound and leaves a mark saying so.
+  ( sleep "$left"; : >"$tmp.timeout"; kill "$pid" ) >/dev/null 2>&1 &
+  dog=$!
+  if wait "$pid"; then rc=0; else rc=$?; fi
+  kill "$dog" 2>/dev/null
+  if [ -e "$tmp.timeout" ]; then
+    printf 'fsck failed\n'
+    printf 'fsck-detail timed out: git fsck was stopped after %%s seconds\n' "$left"
+    printf 'timeout fsck\n'
+  elif [ "$rc" -eq 0 ]; then
     printf 'fsck clean\n'
   else
     printf 'fsck found\n'
-    printf '%%s\n' "$out" | head -n %d | emit fsck-detail
+    head -n %d "$tmp" | emit fsck-detail
   fi
+  rm -f "$tmp" "$tmp.timeout"
 fi
 
 printf 'end\n'
-`, shell.Quote(repo), want, shell.Quote(prevBoot), maxDetail, maxDetail, maxDetail)
+`, shell.Quote(repo), want, shell.Quote(prevBoot), fsckSeconds, maxDetail, maxDetail, maxDetail)
 }
 
 // RepoPathFromRemote extracts the repository's path on its host from a hub
