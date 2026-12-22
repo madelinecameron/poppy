@@ -68,7 +68,7 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 
 	payload.NativeSessionID = payload.SessionID
 	payload.SessionID = sessions.MailboxSession(args[0], payload.SessionID, os.Getenv)
-	h := sessions.Hook{Harness: args[0], Dir: sessions.Dir()}
+	h := sessions.Hook{Harness: args[0], Dir: sessions.Dir(), Interactive: hasTerminal}
 	if url := cfg.MailboxURL(); url != "" {
 		h.Address = func(ctx context.Context, sessionID string) (string, error) {
 			token := sessions.Token(os.Getenv)
@@ -79,6 +79,17 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 		}
 	}
 	return errors.Join(cfgErr, h.Handle(ctx, payload))
+}
+
+// hasTerminal reports whether the hook runs under a controlling terminal,
+// which a session started from a terminal has and a launcher's usually lacks.
+func hasTerminal() bool {
+	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }
 
 // readHookInput reads stdin within the hook's deadline, so a harness that
@@ -128,6 +139,7 @@ func runSessions(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
 	repo := fs.String("repo", "", "only sessions that worked in this repository (name or id)")
 	branch := fs.String("branch", "", "only sessions that worked on this branch")
+	origin := fs.String("origin", "", "only sessions with this origin (human, factory, operator, automation, unknown)")
 	machine := fs.String("machine", "", "only sessions on this machine")
 	active := fs.Bool("active", false, "only sessions seen recently and not ended")
 	within := fs.Duration("within", 30*time.Minute, "how recently an --active session was seen")
@@ -150,7 +162,7 @@ func runSessions(ctx context.Context, args []string) error {
 	}
 
 	filter := model.SessionFilter{
-		Machine: *machine, Repo: *repo, Branch: *branch, Now: time.Now(),
+		Machine: *machine, Repo: *repo, Branch: *branch, Origin: *origin, Now: time.Now(),
 	}
 	if *active {
 		filter.ActiveWithin = *within
@@ -198,6 +210,7 @@ func printSessions(w io.Writer, list []model.Session, now time.Time, within time
 		default:
 			seen = paint(yellow, seen)
 		}
+		details.add("origin", s.Origin)
 		details.add("seen", seen+paint(dim, " · started "+relTime(s.FirstSeen, now)))
 		mailbox := s.Mailbox
 		if mailbox == "" {

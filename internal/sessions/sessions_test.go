@@ -564,3 +564,56 @@ func TestAddHeadKeepsTheMostRecent(t *testing.T) {
 		t.Errorf("kept %d heads, last %q", len(heads), heads[len(heads)-1])
 	}
 }
+
+func startOrigin(t *testing.T, h Hook, id, parent string, env map[string]string, tty bool) string {
+	t.Helper()
+	h.Getenv = func(k string) string { return env[k] }
+	h.Interactive = func() bool { return tty }
+	if err := h.Handle(context.Background(), Payload{SessionID: id, ParentSessionID: parent, Event: EventSessionStart}); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _ := Load(h.Dir, id)
+	return rec.Origin
+}
+
+func TestHookRecordsOrigin(t *testing.T) {
+	h, _ := newHook(t, Claude)
+	for _, c := range []struct {
+		name, want string
+		env        map[string]string
+		tty        bool
+	}{
+		{"factory", "factory", map[string]string{OriginEnv: "factory"}, false},
+		{"operator", "operator", map[string]string{OriginEnv: "operator"}, true},
+		{"unset terminal", "human", nil, true},
+		{"empty terminal", "human", map[string]string{OriginEnv: ""}, true},
+		{"unset no terminal", "unknown", nil, false},
+		{"bogus", "unknown", map[string]string{OriginEnv: "bogus"}, true},
+		{"human is not launcher-settable", "unknown", map[string]string{OriginEnv: "human"}, true},
+	} {
+		if got := startOrigin(t, h, "s-"+c.name, "", c.env, c.tty); got != c.want {
+			t.Errorf("%s: origin %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestSubagentTakesParentOrigin(t *testing.T) {
+	h, _ := newHook(t, Claude)
+	startOrigin(t, h, "parent", "", map[string]string{OriginEnv: "factory"}, false)
+	got := startOrigin(t, h, "child", "parent", map[string]string{OriginEnv: "automation"}, true)
+	if got != "factory" {
+		t.Errorf("subagent origin %q, want factory", got)
+	}
+}
+
+func TestRecordWithoutOriginReadsUnknown(t *testing.T) {
+	h, _ := newHook(t, Claude)
+	old := `{"schema":1,"harness":"claude","sessionId":"old","firstSeen":"2026-01-01T00:00:00Z","lastSeen":"2026-01-01T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(h.Dir, FileName("old")), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := Load(h.Dir, "old")
+	if err != nil || rec.Origin != "unknown" {
+		t.Fatalf("origin %q err %v, want unknown", rec.Origin, err)
+	}
+}

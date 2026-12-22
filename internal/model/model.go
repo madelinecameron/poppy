@@ -2,6 +2,7 @@
 package model
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -400,9 +401,11 @@ func absenceRank(s hubcheck.Status) int {
 // It is written first on the machine itself by the harness's hook, then
 // published by the agent, which fills in Machine and each repository's RepoID.
 type Session struct {
-	Schema          int    `json:"schema"`
-	Machine         string `json:"machine,omitempty"`
-	Harness         string `json:"harness"`
+	Schema  int    `json:"schema"`
+	Machine string `json:"machine,omitempty"`
+	Harness string `json:"harness"`
+	// Origin is who launched the session: one of the Origin constants.
+	Origin          string `json:"origin"`
 	SessionID       string `json:"sessionId"`
 	NativeSessionID string `json:"nativeSessionId,omitempty"`
 	TranscriptPath  string `json:"transcriptPath,omitempty"`
@@ -424,6 +427,30 @@ type Session struct {
 	// Status is the session's own one-line account of what it is working on,
 	// set with "poppy session-status". Nil until the session sets one.
 	Status *SessionStatus `json:"status,omitempty"`
+}
+
+// Session origins. A record written before origins existed reads as unknown.
+const (
+	OriginHuman      = "human"
+	OriginFactory    = "factory"
+	OriginOperator   = "operator"
+	OriginAutomation = "automation"
+	OriginUnknown    = "unknown"
+)
+
+// UnmarshalJSON is the storage migration for origin: a record without one,
+// local or in the hub, reads as unknown.
+func (s *Session) UnmarshalJSON(data []byte) error {
+	type plain Session
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	if p.Origin == "" {
+		p.Origin = OriginUnknown
+	}
+	*s = Session(p)
+	return nil
 }
 
 // SessionStatus is what a session says it is working on, and when it said so.
@@ -460,6 +487,8 @@ type SessionFilter struct {
 	// Repo matches a repository's name, case-insensitively, or its RepoID.
 	Repo   string
 	Branch string
+	// Origin matches a session's origin exactly.
+	Origin string
 	// ActiveWithin, when positive, keeps only sessions active within it.
 	ActiveWithin time.Duration
 	Now          time.Time
@@ -470,6 +499,9 @@ type SessionFilter struct {
 // session that was on main somewhere else and in poppy on another branch.
 func (f SessionFilter) Matches(s Session) bool {
 	if f.Machine != "" && !strings.EqualFold(s.Machine, f.Machine) {
+		return false
+	}
+	if f.Origin != "" && s.Origin != f.Origin {
 		return false
 	}
 	if f.ActiveWithin > 0 && !s.Active(f.Now, f.ActiveWithin) {

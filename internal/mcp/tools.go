@@ -122,6 +122,7 @@ func registry() []tool {
 					"properties": map[string]any{
 						"repo":    map[string]any{"type": "string", "description": "Optional repository name or repo id the session worked in."},
 						"branch":  map[string]any{"type": "string", "description": "Optional branch the session worked on. With repo, both must match the same entry."},
+						"origin":  map[string]any{"type": "string", "description": "Optional origin: human, factory, operator, automation or unknown."},
 						"machine": map[string]any{"type": "string", "description": "Optional machine to restrict to."},
 						"active": map[string]any{
 							"type":        "boolean",
@@ -429,6 +430,7 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		Machine: argString(args, "machine"),
 		Repo:    argString(args, "repo"),
 		Branch:  argString(args, "branch"),
+		Origin:  argString(args, "origin"),
 		Now:     now,
 	}
 	if active, _ := args["active"].(bool); active {
@@ -451,6 +453,7 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 	type sessionView struct {
 		Machine         string     `json:"machine"`
 		Harness         string     `json:"harness"`
+		Origin          string     `json:"origin"`
 		SessionID       string     `json:"sessionId"`
 		NativeSessionID string     `json:"nativeSessionId,omitempty"`
 		Mailbox         string     `json:"mailbox,omitempty"`
@@ -467,7 +470,7 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 	views := []sessionView{}
 	for _, sess := range fleet.Sessions(filter) {
 		v := sessionView{
-			Machine: sess.Machine, Harness: sess.Harness, SessionID: sess.SessionID, NativeSessionID: sess.NativeSessionID,
+			Machine: sess.Machine, Harness: sess.Harness, Origin: sess.Origin, SessionID: sess.SessionID, NativeSessionID: sess.NativeSessionID,
 			Mailbox: sess.Mailbox, Active: sess.Active(now, within),
 			FirstSeen: sess.FirstSeen, LastSeen: sess.LastSeen,
 			LastSeenAgo: relative(now.Sub(sess.LastSeen)),

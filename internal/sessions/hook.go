@@ -62,6 +62,9 @@ type Payload struct {
 	Event           string `json:"hook_event_name"`
 	// Source says why a session started: startup, resume, or clear.
 	Source string `json:"source"`
+	// ParentSessionID is set on a subagent's events: the session that
+	// spawned it.
+	ParentSessionID string `json:"parent_session_id"`
 }
 
 // ParsePayload decodes a hook payload. Only a session id is required, since
@@ -86,6 +89,40 @@ type Hook struct {
 	// Address looks up the session's mailbox address. It is called at
 	// SessionStart only, and nil skips the lookup.
 	Address func(ctx context.Context, sessionID string) (string, error)
+	// Getenv reads the launcher's environment; nil means os.Getenv.
+	Getenv func(string) string
+	// Interactive reports whether the session was started from a terminal.
+	// Nil means it cannot be told.
+	Interactive func() bool
+}
+
+// OriginEnv is the environment variable a launcher sets to say who started
+// the session.
+const OriginEnv = "POPPY_SESSION_ORIGIN"
+
+// origin decides a new session's origin. A subagent takes its parent's;
+// otherwise the launcher's variable decides, then whether a terminal started
+// it. It never looks at how the session behaves.
+func (h Hook) origin(dir string, p Payload) string {
+	if p.ParentSessionID != "" {
+		if parent, ok, _ := Load(dir, p.ParentSessionID); ok {
+			return parent.Origin
+		}
+		return model.OriginUnknown
+	}
+	getenv := h.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	switch v := strings.TrimSpace(getenv(OriginEnv)); v {
+	case model.OriginFactory, model.OriginOperator, model.OriginAutomation:
+		return v
+	case "":
+		if h.Interactive != nil && h.Interactive() {
+			return model.OriginHuman
+		}
+	}
+	return model.OriginUnknown
 }
 
 // Handle records one event. The record is written even when part of the work
@@ -120,7 +157,7 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 	before.Repos = append([]model.SessionRepo(nil), rec.Repos...)
 
 	if !found {
-		rec = model.Session{SessionID: p.SessionID, FirstSeen: now}
+		rec = model.Session{SessionID: p.SessionID, FirstSeen: now, Origin: model.OriginUnknown}
 	}
 	if p.NativeSessionID != "" && p.NativeSessionID != p.SessionID {
 		rec.NativeSessionID = p.NativeSessionID
@@ -137,6 +174,9 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 
 	switch p.Event {
 	case EventSessionStart:
+		if !found || rec.Origin == "" || rec.Origin == model.OriginUnknown {
+			rec.Origin = h.origin(h.Dir, p)
+		}
 		// A resumed session is live again whatever ended it before.
 		rec.Ended = nil
 		if h.Address != nil {
