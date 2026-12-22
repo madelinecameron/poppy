@@ -53,6 +53,16 @@ sends. For Claude Code that is the hook's `session_id`. For Codex it is
 function sets fresh for each launch; without it, the hook's `session_id` is
 used.
 
+## Origin
+
+Each session has an `origin`: `human`, `factory`, `operator`, `automation` or
+`unknown`. A launcher says who it is by setting `POPPY_SESSION_ORIGIN` to
+`factory`, `operator` or `automation` before starting the harness. With the
+variable unset or empty, the hook records `human` when it runs under a
+terminal and `unknown` otherwise; any other value is `unknown`. A Claude Code
+subagent's hook events (payloads with `agent_id`) are filed under the parent's
+session and never change its origin. Records from before origins existed read as `unknown`.
+
 ## Reading
 
 ```sh
@@ -61,6 +71,7 @@ poppy sessions --active                # seen in the last 30 minutes, not ended
 poppy sessions --repo poppy --branch main
 poppy sessions --active --within 2h
 poppy sessions --repo poppy --json
+poppy sessions --origin human          # also the `origin` argument of the MCP tool
 ```
 
 The MCP server has the same view as the `sessions` tool.
