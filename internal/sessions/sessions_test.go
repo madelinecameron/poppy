@@ -565,11 +565,11 @@ func TestAddHeadKeepsTheMostRecent(t *testing.T) {
 	}
 }
 
-func startOrigin(t *testing.T, h Hook, id, parent string, env map[string]string, tty bool) string {
+func startOrigin(t *testing.T, h Hook, id, agentID string, env map[string]string, tty bool) string {
 	t.Helper()
 	h.Getenv = func(k string) string { return env[k] }
 	h.Interactive = func() bool { return tty }
-	if err := h.Handle(context.Background(), Payload{SessionID: id, ParentSessionID: parent, Event: EventSessionStart}); err != nil {
+	if err := h.Handle(context.Background(), Payload{SessionID: id, AgentID: agentID, Event: EventSessionStart}); err != nil {
 		t.Fatal(err)
 	}
 	rec, _, _ := Load(h.Dir, id)
@@ -597,12 +597,24 @@ func TestHookRecordsOrigin(t *testing.T) {
 	}
 }
 
-func TestSubagentTakesParentOrigin(t *testing.T) {
+// subagentEventAssumed is shaped after Claude Code's documented hook input
+// for a subagent: the parent's session_id plus agent_id. Not captured live.
+const subagentEventAssumed = `{"session_id":"parent","hook_event_name":"SessionStart","agent_id":"agent-1","agent_type":"general-purpose","cwd":"/tmp"}`
+
+func TestSubagentKeepsParentOrigin(t *testing.T) {
 	h, _ := newHook(t, Claude)
 	startOrigin(t, h, "parent", "", map[string]string{OriginEnv: "factory"}, false)
-	got := startOrigin(t, h, "child", "parent", map[string]string{OriginEnv: "automation"}, true)
-	if got != "factory" {
-		t.Errorf("subagent origin %q, want factory", got)
+	p, err := ParsePayload([]byte(subagentEventAssumed))
+	if err != nil || p.AgentID == "" {
+		t.Fatalf("payload %+v err %v", p, err)
+	}
+	h.Getenv = func(k string) string { return map[string]string{OriginEnv: "automation"}[k] }
+	if err := h.Handle(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _ := Load(h.Dir, "parent")
+	if rec.Origin != "factory" {
+		t.Errorf("origin %q, want factory", rec.Origin)
 	}
 }
 

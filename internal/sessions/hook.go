@@ -62,9 +62,9 @@ type Payload struct {
 	Event           string `json:"hook_event_name"`
 	// Source says why a session started: startup, resume, or clear.
 	Source string `json:"source"`
-	// ParentSessionID is set on a subagent's events: the session that
-	// spawned it.
-	ParentSessionID string `json:"parent_session_id"`
+	// AgentID is set on events a Claude Code subagent fires. They carry the
+	// parent's session_id, so they land on the parent's record.
+	AgentID string `json:"agent_id"`
 }
 
 // ParsePayload decodes a hook payload. Only a session id is required, since
@@ -100,16 +100,9 @@ type Hook struct {
 // the session.
 const OriginEnv = "POPPY_SESSION_ORIGIN"
 
-// origin decides a new session's origin. A subagent takes its parent's;
-// otherwise the launcher's variable decides, then whether a terminal started
-// it. It never looks at how the session behaves.
-func (h Hook) origin(dir string, p Payload) string {
-	if p.ParentSessionID != "" {
-		if parent, ok, _ := Load(dir, p.ParentSessionID); ok {
-			return parent.Origin
-		}
-		return model.OriginUnknown
-	}
+// origin decides a new session's origin: the launcher's variable, then
+// whether a terminal started it. It never looks at how the session behaves.
+func (h Hook) origin() string {
 	getenv := h.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -174,8 +167,10 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 
 	switch p.Event {
 	case EventSessionStart:
-		if !found || rec.Origin == "" || rec.Origin == model.OriginUnknown {
-			rec.Origin = h.origin(h.Dir, p)
+		// A subagent's events are filed under its parent's session and never
+		// change the parent's origin, whatever the subagent's environment says.
+		if p.AgentID == "" && (!found || rec.Origin == model.OriginUnknown) {
+			rec.Origin = h.origin()
 		}
 		// A resumed session is live again whatever ended it before.
 		rec.Ended = nil

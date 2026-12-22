@@ -84,7 +84,7 @@ A launcher that starts Claude Code or Codex sessions sets
 `POPPY_SESSION_ORIGIN` to `factory`, `operator` or `automation`, and the
 session hook records it as the session's `origin`. Unset or empty, a session
 started from a terminal is `human` and any other is `unknown`, as is any other
-value. A subagent takes its parent's origin. See
+value. A subagent keeps its parent session's origin. See
 [Agent sessions](docs/sessions.md).
 
 ## Documentation
