@@ -32,6 +32,9 @@ const Branch = "state"
 // PushRetries bounds how many times a push race is retried.
 const PushRetries = 3
 
+// firstFetchTimeout bounds the fetch that seeds a new machine's hub.
+const firstFetchTimeout = 2 * time.Minute
+
 // Store is a local clone of the hub repository, or a read-only view of a
 // clone another poppy keeps (see OpenCopy).
 type Store struct {
@@ -93,24 +96,16 @@ func (s *Store) ensure(ctx context.Context) error {
 		return err
 	}
 
-	if s.Remote != "" {
-		if err := s.clone(ctx); err == nil {
-			return s.configure(ctx)
-		}
-		// A remote that is unreachable or has no state branch yet is not
-		// fatal; start local and publish on the next successful push.
-	}
 	if _, err := s.git.Run(ctx, "init", "-b", Branch, "."); err != nil {
 		return fmt.Errorf("init hub: %w", err)
 	}
-	return s.configure(ctx)
-}
-
-func (s *Store) clone(ctx context.Context) error {
-	parent := gitx.New(filepath.Dir(s.Dir))
-	parent.Timeout = 2 * time.Minute
-	_, err := parent.Run(ctx, "clone", "--branch", Branch, s.Remote, filepath.Base(s.Dir))
-	return err
+	if err := s.configure(ctx); err != nil {
+		return err
+	}
+	// A remote that is unreachable or has no state branch yet is not fatal;
+	// start local and publish on the next successful push.
+	_ = s.Pull(ctx)
+	return nil
 }
 
 // configure pins an identity so commits succeed regardless of global git
@@ -177,10 +172,30 @@ func (s *Store) Pull(ctx context.Context) error {
 	if s.Remote == "" {
 		return nil
 	}
-	if _, err := s.git.Run(ctx, "fetch", "--quiet", "origin", Branch); err != nil {
+	if err := s.fetch(ctx); err != nil {
 		return err
 	}
 	_, err := s.git.Run(ctx, "reset", "--hard", "--quiet", "FETCH_HEAD")
+	return err
+}
+
+// fetch brings the remote's state into FETCH_HEAD. Until one fetch has
+// succeeded it asks for the latest commit alone: the full history is hundreds
+// of megabytes, nothing reads it, and a download cut off by the timeout starts
+// again from zero on every cycle.
+func (s *Store) fetch(ctx context.Context) error {
+	if _, err := s.git.Run(ctx, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+Branch); err == nil {
+		_, err := s.git.Run(ctx, "fetch", "--quiet", "origin", Branch)
+		return err
+	}
+	// An interrupted clone leaves HEAD on git's default branch, and commits
+	// made there are never pushed.
+	if _, err := s.git.Run(ctx, "symbolic-ref", "HEAD", "refs/heads/"+Branch); err != nil {
+		return err
+	}
+	first := *s.git
+	first.Timeout = firstFetchTimeout
+	_, err := first.Run(ctx, "fetch", "--quiet", "--depth", "1", "origin", Branch)
 	return err
 }
 
