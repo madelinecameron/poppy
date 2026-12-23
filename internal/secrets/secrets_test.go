@@ -129,6 +129,7 @@ func TestRules(t *testing.T) {
 		{"stripe test key", "billing_test.go", "stripe.Key = \"sk_test_" + strings.Repeat("4RtY", 6) + "\"", RuleStripeSecretKey},
 		{"gitlab token", "ci.yml", "t: glpat-" + rnd(24), RuleGitLabToken},
 		{"discord webhook", "n.go", "https://discord.com/api/webhooks/123456789012/" + rnd(30), RuleDiscordWebhook},
+		{"discord token", "bot.go", "t = 'M" + rnd(24) + "." + rnd(6) + "." + rnd(27) + "'", RuleDiscordToken},
 		{"google key", "m.js", "k = 'AIza" + rnd(35) + "'", RuleGoogleKey},
 		{"google token", "m.js", "k = 'ya29." + rnd(30) + "'", RuleGoogleToken},
 		{"vault token", "v.sh", "t=hvs." + rnd(30), RuleVaultToken},
