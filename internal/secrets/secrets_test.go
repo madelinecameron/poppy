@@ -15,8 +15,14 @@ func ghToken() string      { return "ghp_" + strings.Repeat("A1b2C3d4", 4) + "wx
 func awsKeyID() string     { return "AKIA" + "QWERTYUIOPASDFGH" }
 func anthropicKey() string { return "sk-" + "ant-api03-" + strings.Repeat("Xy7z", 12) }
 func openAIKey() string    { return "sk-" + strings.Repeat("Kq3mZp8v", 6) }
-func rnd(n int) string     { return strings.Repeat("a7Xk9Qm2", n/8+1)[:n] }
-func slackToken() string   { return "xoxb-" + "2183746501-9182736450-" + strings.Repeat("Ab3d", 6) }
+
+// pemKey assembles a private key block at run time so the test file holds no
+// key literal.
+func pemKey(kind, body string) string {
+	return "-----" + "BEGIN " + kind + " PRIVATE KEY-----\n" + body + "\n-----" + "END " + kind + " PRIVATE KEY-----"
+}
+func rnd(n int) string   { return strings.Repeat("a7Xk9Qm2", n/8+1)[:n] }
+func slackToken() string { return "xoxb-" + "2183746501-9182736450-" + strings.Repeat("Ab3d", 6) }
 
 // TestFindingCannotCarryTheMatchedValue is the structural half of the
 // guarantee poppy's state documents rest on. The prose half (that matching
@@ -108,8 +114,8 @@ func TestRules(t *testing.T) {
 		body string
 		want RuleID // empty means the line must not be reported
 	}{
-		{"private key block", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\n" + rnd(64) + "\n-----END OPENSSH PRIVATE KEY-----", RulePrivateKey},
-		{"rsa private key", "key.pem", "-----BEGIN RSA PRIVATE KEY-----\n" + rnd(64) + "\n-----END RSA PRIVATE KEY-----", RulePrivateKey},
+		{"private key block", "id_rsa", pemKey("OPENSSH", rnd(64)), RulePrivateKey},
+		{"rsa private key", "key.pem", pemKey("RSA", rnd(64)), RulePrivateKey},
 		{"public key block", "id_rsa.pub", "-----BEGIN PUBLIC KEY-----", ""},
 		{"aws access key id", "deploy.sh", "export AWS_ACCESS_KEY_ID=" + awsKeyID(), RuleAWSAccessKeyID},
 		{"aws documentation key", "README.md", "AKIA" + "IOSFODNN7EXAMPLE", ""},
@@ -166,7 +172,7 @@ func TestRules(t *testing.T) {
 }
 
 func TestMultiLinePrivateKeyIsOneFinding(t *testing.T) {
-	body := "-----BEGIN RSA PRIVATE KEY-----\n" + rnd(64) + "\n" + rnd(64) + "\n-----END RSA PRIVATE KEY-----\n"
+	body := pemKey("RSA", rnd(64)+"\n"+rnd(64)) + "\n"
 	hits := Scan("key.pem", []byte("x\n"+body))
 	if len(hits) != 1 || hits[0].Rule != RulePrivateKey || hits[0].Line != 2 {
 		t.Errorf("got %v, want one private-key hit at line 2", hits)

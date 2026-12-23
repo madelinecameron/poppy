@@ -7,3 +7,4 @@ internal/secretscan/gitleaks_test.go:aws-access-token:20
 internal/secretscan/gitleaks_test.go:aws-access-token:21
 internal/secretscan/gitleaks_test.go:aws-access-token:54
 internal/secretscan/secretscan_test.go:generic-api-key:113
+994fca24bc504392317acb8550eaf80baef17f75:internal/secrets/secrets_test.go:private-key:111
