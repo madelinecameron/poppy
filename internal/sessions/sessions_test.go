@@ -693,3 +693,25 @@ func TestHookFillsTheSlugOfAnOldRecordAndMarksAChange(t *testing.T) {
 		t.Errorf("slug = %q, want it kept", got)
 	}
 }
+
+func TestHookFillsTheSlugOnEveryBranchEntryOfTheRepository(t *testing.T) {
+	repo := gittest.New(t, "main")
+	repo.Commit("init", "a.txt", "one\n")
+	h, _ := newHook(t, Claude)
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+	repo.Git("checkout", "-q", "-b", "other")
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+
+	repo.Git("remote", "add", "origin", "https://github.com/Acme/Widgets.git")
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+
+	rec := mustLoad(t, h, "s1")
+	if len(rec.Repos) != 2 {
+		t.Fatalf("repos = %+v, want two", rec.Repos)
+	}
+	for _, r := range rec.Repos {
+		if r.Slug != "acme/widgets" {
+			t.Errorf("entry on %s has slug %q", r.Branch, r.Slug)
+		}
+	}
+}

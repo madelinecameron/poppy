@@ -211,21 +211,19 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 
 // touchRepo records that the session is in the repository at top on branch.
 // Returning to a repository and branch it was in before updates that entry
-// rather than adding a second one. slug is called only when the entry has no
-// slug yet.
+// rather than adding a second one. entries for top without a slug get one
+// from slug.
 func touchRepo(rec *model.Session, top, branch, head string, now time.Time, slug func() string) {
 	for i := range rec.Repos {
 		if rec.Repos[i].Path == top && rec.Repos[i].Branch == branch {
-			if rec.Repos[i].Slug == "" {
-				rec.Repos[i].Slug = slug()
-			}
 			rec.Repos[i].LastSeen = now
 			rec.Repos[i].Heads = addHead(rec.Repos[i].Heads, head)
+			fillSlug(rec, top, slug)
 			return
 		}
 	}
 	rec.Repos = append(rec.Repos, model.SessionRepo{
-		Path: top, Name: filepath.Base(top), Slug: slug(), Branch: branch,
+		Path: top, Name: filepath.Base(top), Branch: branch,
 		FirstSeen: now, LastSeen: now, Heads: addHead(nil, head),
 	})
 	if len(rec.Repos) > MaxRepos {
@@ -236,6 +234,23 @@ func touchRepo(rec *model.Session, top, branch, head string, now time.Time, slug
 			}
 		}
 		rec.Repos = append(rec.Repos[:oldest], rec.Repos[oldest+1:]...)
+	}
+	fillSlug(rec, top, slug)
+}
+
+// fillSlug gives every entry for the repository at top that has no slug the
+// repository's slug. slug is called once, and only when an entry needs it.
+func fillSlug(rec *model.Session, top string, slug func() string) {
+	var s string
+	asked := false
+	for i := range rec.Repos {
+		if rec.Repos[i].Path != top || rec.Repos[i].Slug != "" {
+			continue
+		}
+		if !asked {
+			s, asked = slug(), true
+		}
+		rec.Repos[i].Slug = s
 	}
 }
 
