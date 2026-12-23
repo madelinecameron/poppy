@@ -15,6 +15,7 @@ func ghToken() string      { return "ghp_" + strings.Repeat("A1b2C3d4", 4) + "wx
 func awsKeyID() string     { return "AKIA" + "QWERTYUIOPASDFGH" }
 func anthropicKey() string { return "sk-" + "ant-api03-" + strings.Repeat("Xy7z", 12) }
 func openAIKey() string    { return "sk-" + strings.Repeat("Kq3mZp8v", 6) }
+func rnd(n int) string     { return strings.Repeat("a7Xk9Qm2", n/8+1)[:n] }
 func slackToken() string   { return "xoxb-" + "2183746501-9182736450-" + strings.Repeat("Ab3d", 6) }
 
 // TestFindingCannotCarryTheMatchedValue is the structural half of the
@@ -107,48 +108,87 @@ func TestRules(t *testing.T) {
 		body string
 		want RuleID // empty means the line must not be reported
 	}{
-		{"private key block", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----", RulePrivateKey},
-		{"rsa private key", "key.pem", "-----BEGIN RSA PRIVATE KEY-----", RulePrivateKey},
+		{"private key block", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\n" + rnd(64) + "\n-----END OPENSSH PRIVATE KEY-----", RulePrivateKey},
+		{"rsa private key", "key.pem", "-----BEGIN RSA PRIVATE KEY-----\n" + rnd(64) + "\n-----END RSA PRIVATE KEY-----", RulePrivateKey},
 		{"public key block", "id_rsa.pub", "-----BEGIN PUBLIC KEY-----", ""},
 		{"aws access key id", "deploy.sh", "export AWS_ACCESS_KEY_ID=" + awsKeyID(), RuleAWSAccessKeyID},
-		{"aws documentation key", "README.md", "AKIAIOSFODNN7EXAMPLE", ""},
+		{"aws documentation key", "README.md", "AKIA" + "IOSFODNN7EXAMPLE", ""},
 		{"github token", "main.go", "client.Auth(\"" + ghToken() + "\")", RuleGitHubToken},
 		{"github token prefix alone", "main.go", "const prefix = \"ghp_\"", ""},
 		{"anthropic key", "config.py", "ANTHROPIC = '" + anthropicKey() + "'", RuleAnthropicKey},
 		{"provider key", "config.py", "openai.api_key = '" + openAIKey() + "'", RuleProviderKey},
 		{"slack bot token", "app.js", "const t = '" + slackToken() + "'", RuleSlackToken},
-		{"slack webhook", "notify.rb", "https://hooks.slack.com/services/T01ABCDEF/B02GHIJKL/" + strings.Repeat("Zq4m", 6), RuleSlackWebhook},
+		{"slack webhook", "notify.rb", "https://hooks.slack.com/services/T0123ABCD/B0123ABCD/" + strings.Repeat("Zq4m", 6), RuleSlackWebhook},
 		{"stripe live key", "billing.go", "stripe.Key = \"sk_live_" + strings.Repeat("4RtY", 6) + "\"", RuleStripeSecretKey},
-		{"stripe test key", "billing_test.go", "stripe.Key = \"sk_test_" + strings.Repeat("4RtY", 6) + "\"", ""},
+		{"stripe test key", "billing_test.go", "stripe.Key = \"sk_test_" + strings.Repeat("4RtY", 6) + "\"", RuleStripeSecretKey},
+		{"gitlab token", "ci.yml", "t: glpat-" + rnd(24), RuleGitLabToken},
+		{"discord webhook", "n.go", "https://discord.com/api/webhooks/123456789012/" + rnd(30), RuleDiscordWebhook},
+		{"google key", "m.js", "k = 'AIza" + rnd(35) + "'", RuleGoogleKey},
+		{"google token", "m.js", "k = 'ya29." + rnd(30) + "'", RuleGoogleToken},
+		{"vault token", "v.sh", "t=hvs." + rnd(30), RuleVaultToken},
+		{"tailscale key", "ts.sh", "tskey-auth-" + "kAbCdE1CNTRL-" + rnd(24), RuleTailscaleKey},
+		{"linear key", "l.go", "k = 'lin_api_" + rnd(40) + "'", RuleLinearKey},
+		{"npm token", ".npmrc", "//registry/:_authToken=npm_" + rnd(36), RuleNPMToken},
+		{"age key", "age.txt", "AGE-SECRET-KEY-1" + strings.Repeat("QPZRY9X8", 7), RuleAgeKey},
+		{"jwt", "a.go", "t = 'eyJ" + rnd(20) + ".eyJ" + rnd(20) + "." + rnd(20) + "'", RuleJWT},
+		{"aws secret key", "c.sh", "AWS_SECRET_ACCESS_KEY=" + rnd(40), RuleAWSSecretKey},
 
-		{"env password", ".env", "DATABASE_PASSWORD=pXq7-Zv2Kd91mLw", RuleEnvAssignment},
-		{"env exported token", ".env.production", "export API_TOKEN=Qw8vZ2mK4pLr9dTx", RuleEnvAssignment},
-		{"env placeholder", ".env.example", "API_TOKEN=your-token-here", ""},
-		{"env changeme", ".env.example", "DB_PASSWORD=changeme-please", ""},
+		{"env password", ".env", "DATABASE_PASSWORD=" + rnd(20), RuleEnvAssignment},
+		{"env exported token", ".env.production", "export API_TOKEN=" + rnd(20), RuleEnvAssignment},
+		{"env template", ".env.example", "API_TOKEN=" + rnd(20), ""},
 		{"env interpolation", ".env", "API_TOKEN=${VAULT_API_TOKEN}", ""},
 		{"env short value", ".env", "API_KEY=1234", ""},
 		{"env boolean", ".env", "USE_SECRET=true", ""},
-		{"env public key", ".env", "STRIPE_PUBLIC_KEY=pk-9dJk2LmQ8vTx4Rn", ""},
-		{"env low entropy", ".env", "API_PASSWORD=aaaaaaaaaaaaaaaa", ""},
-		{"assignment outside dotenv", "settings.py", "API_TOKEN = 'Qw8vZ2mK4pLr9dTx'", ""},
-		{"non-secret name in dotenv", ".env", "DATABASE_URL=postgres://u:p@localhost/db", ""},
+		{"assignment outside dotenv", "settings.py", "API_TOKEN = '" + rnd(20) + "'", ""},
+		{"non-secret name in dotenv", ".env", "DATABASE_URL=postgres://localhost/db", ""},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			hits := Scan(tt.path, []byte(tt.body+"\n"))
+			// The finding is on the second line, so a wrong line number shows.
+			hits := Scan(tt.path, []byte("first line\n"+tt.body+"\n"))
 			switch {
 			case tt.want == "" && len(hits) > 0:
 				t.Fatalf("false positive: %v", hits)
 			case tt.want == "":
 				return
-			case len(hits) == 0:
-				t.Fatalf("no hit, want %q", tt.want)
+			case len(hits) != 1:
+				t.Fatalf("got %v, want one %q hit", hits, tt.want)
 			}
 			if hits[0].Rule != tt.want {
 				t.Errorf("rule = %q, want %q", hits[0].Rule, tt.want)
 			}
+			if hits[0].Line != 2 {
+				t.Errorf("line = %d, want 2", hits[0].Line)
+			}
 		})
+	}
+}
+
+func TestMultiLinePrivateKeyIsOneFinding(t *testing.T) {
+	body := "-----BEGIN RSA PRIVATE KEY-----\n" + rnd(64) + "\n" + rnd(64) + "\n-----END RSA PRIVATE KEY-----\n"
+	hits := Scan("key.pem", []byte("x\n"+body))
+	if len(hits) != 1 || hits[0].Rule != RulePrivateKey || hits[0].Line != 2 {
+		t.Errorf("got %v, want one private-key hit at line 2", hits)
+	}
+}
+
+func TestEveryRuleIsListed(t *testing.T) {
+	got := Rules()
+	for _, id := range []RuleID{RuleGitLabToken, RuleDiscordWebhook, RuleDiscordToken, RuleGoogleKey, RuleGoogleToken,
+		RuleVaultToken, RuleTailscaleKey, RuleLinearKey, RuleNPMToken, RuleAgeKey, RuleJWT, RuleEnvAssignment} {
+		if !slices.Contains(got, id) {
+			t.Errorf("Rules() lacks %q", id)
+		}
+	}
+}
+
+func TestHitHoldsNoValue(t *testing.T) {
+	tok := ghToken()
+	hits := Scan("main.go", []byte("t = \""+tok+"\"\n"))
+	data, _ := json.Marshal(Findings(Location{Origin: OriginWorktree, Path: "main.go"}, hits))
+	if strings.Contains(string(data), tok[4:]) {
+		t.Errorf("finding holds part of the value: %s", data)
 	}
 }
 
@@ -172,7 +212,7 @@ func TestBinaryContentIsNotScanned(t *testing.T) {
 }
 
 func TestHitsPerFileAreBounded(t *testing.T) {
-	line := "-----BEGIN PRIVATE KEY-----\n"
+	line := "token = \"" + ghToken() + "\"\n"
 	hits := Scan("key.pem", []byte(strings.Repeat(line, MaxHitsPerFile*3)))
 	if len(hits) != MaxHitsPerFile {
 		t.Errorf("got %d hits, want the cap of %d", len(hits), MaxHitsPerFile)

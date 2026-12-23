@@ -26,8 +26,8 @@ that could hold a value.
 
 ## Rules
 
-The rules are few so that findings stay worth reading. Pass the rule ID to
-`--rule`.
+Matching uses the shared rules in the `redact` package of
+`workplace-protocols`. Pass the rule ID to `--rule`.
 
 | Rule ID | Matches |
 |---------|---------|
@@ -39,8 +39,19 @@ The rules are few so that findings stay worth reading. Pass the rule ID to
 | `provider-api-key` | Other `sk-` API keys |
 | `slack-token` | Slack tokens |
 | `slack-webhook` | Slack webhook URLs |
-| `stripe-secret-key` | Live Stripe secret keys |
-| `env-secret-assignment` | `*KEY`, `*TOKEN`, `*SECRET`, or `*PASSWORD` set in a `.env` file |
+| `stripe-secret-key` | Stripe secret keys, live and test |
+| `gitlab-token` | GitLab tokens |
+| `discord-webhook` | Discord webhook URLs |
+| `discord-token` | Discord bot tokens |
+| `google-key` | Google API keys |
+| `google-token` | Google OAuth tokens |
+| `vault-token` | Vault tokens |
+| `tailscale-key` | Tailscale keys |
+| `linear-key` | Linear API keys |
+| `npm-token` | npm tokens |
+| `age-key` | age secret keys |
+| `jwt` | JSON web tokens |
+| `env-secret-assignment` | A secret-named value (key, token, secret, password, credential) set in a `.env` file |
 
 Template files (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`) are
 exempt from `env-secret-assignment` only. A real token in one is still reported.
