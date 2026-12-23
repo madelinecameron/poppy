@@ -629,3 +629,89 @@ func TestRecordWithoutOriginReadsUnknown(t *testing.T) {
 		t.Fatalf("origin %q err %v, want unknown", rec.Origin, err)
 	}
 }
+
+func TestHookRecordsTheSameSlugForSSHAndHTTPSRemotes(t *testing.T) {
+	var slugs []string
+	for i, url := range []string{"git@github.com:Acme/Widgets.git", "https://github.com/Acme/Widgets"} {
+		repo := gittest.New(t, "main")
+		repo.Commit("init", "a.txt", "one\n")
+		repo.Git("remote", "add", "origin", url)
+		h, _ := newHook(t, Claude)
+		mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+		slugs = append(slugs, mustLoad(t, h, "s1").Repos[0].Slug)
+		if slugs[i] != "acme/widgets" {
+			t.Errorf("slug for %s = %q, want acme/widgets", url, slugs[i])
+		}
+	}
+}
+
+func TestHookLeavesOutTheSlugWithoutARemote(t *testing.T) {
+	repo := gittest.New(t, "main")
+	repo.Commit("init", "a.txt", "one\n")
+	h, _ := newHook(t, Claude)
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+
+	raw, err := os.ReadFile(filepath.Join(h.Dir, "s1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"slug"`) {
+		t.Errorf("record has a slug key: %s", raw)
+	}
+	if len(mustLoad(t, h, "s1").Repos) != 1 {
+		t.Error("record was not saved with its repository")
+	}
+}
+
+func TestHookFillsTheSlugOfAnOldRecordAndMarksAChange(t *testing.T) {
+	repo := gittest.New(t, "main")
+	repo.Commit("init", "a.txt", "one\n")
+	h, _ := newHook(t, Claude)
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+
+	// The record is as an older poppy wrote it, and the repository has a
+	// remote by now.
+	rec := mustLoad(t, h, "s1")
+	if rec.Repos[0].Slug != "" {
+		t.Fatalf("slug = %q before a remote exists", rec.Repos[0].Slug)
+	}
+	repo.Git("remote", "add", "origin", "https://github.com/Acme/Widgets.git")
+	first := Changed(h.Dir)
+
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+	if got := mustLoad(t, h, "s1").Repos[0].Slug; got != "acme/widgets" {
+		t.Errorf("slug = %q, want acme/widgets", got)
+	}
+	if !Changed(h.Dir).After(first) {
+		t.Error("adding a slug did not mark a change")
+	}
+
+	// An entry that has a slug is not asked again.
+	repo.Git("remote", "set-url", "origin", "https://github.com/Other/Name.git")
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+	if got := mustLoad(t, h, "s1").Repos[0].Slug; got != "acme/widgets" {
+		t.Errorf("slug = %q, want it kept", got)
+	}
+}
+
+func TestHookFillsTheSlugOnEveryBranchEntryOfTheRepository(t *testing.T) {
+	repo := gittest.New(t, "main")
+	repo.Commit("init", "a.txt", "one\n")
+	h, _ := newHook(t, Claude)
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+	repo.Git("checkout", "-q", "-b", "other")
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+
+	repo.Git("remote", "add", "origin", "https://github.com/Acme/Widgets.git")
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+
+	rec := mustLoad(t, h, "s1")
+	if len(rec.Repos) != 2 {
+		t.Fatalf("repos = %+v, want two", rec.Repos)
+	}
+	for _, r := range rec.Repos {
+		if r.Slug != "acme/widgets" {
+			t.Errorf("entry on %s has slug %q", r.Branch, r.Slug)
+		}
+	}
+}
