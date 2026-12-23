@@ -74,7 +74,12 @@ poppy sessions --repo poppy --json
 poppy sessions --origin human          # also the `origin` argument of the MCP tool
 ```
 
-The MCP server has the same view as the `sessions` tool.
+The MCP server has the same view as the `sessions` tool. Each repository in a
+record has a `slug`, the remote's `owner/name` in lower case, so one client's
+work can be told from another's; it is left out for a repository with no
+remote. `poppy sessions --json` and the tool both return it. The tool also
+takes `session_ids`, 1 to 200 ids, and returns only sessions whose `sessionId`
+or `nativeSessionId` is listed, together with any other filter.
 
 ## Status lines
 

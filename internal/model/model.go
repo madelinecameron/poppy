@@ -466,6 +466,9 @@ type SessionRepo struct {
 	// RepoID correlates the repository across machines exactly as Repo.RepoID
 	// does. The hook leaves it empty; the agent fills it when publishing.
 	RepoID string `json:"repoId,omitempty"`
+	// Slug is the repository's owner/name in lower case, from its remote.
+	// It is empty when the repository has no remote.
+	Slug string `json:"slug,omitempty"`
 	// Branch is empty when HEAD is detached.
 	Branch    string    `json:"branch,omitempty"`
 	FirstSeen time.Time `json:"firstSeen"`

@@ -507,12 +507,12 @@ func sampleSessions(now time.Time) []model.Session {
 			TranscriptPath: "/Users/mads/.claude/projects/p/live.jsonl",
 			FirstSeen:      now.Add(-2 * time.Hour), LastSeen: now.Add(-4 * time.Minute),
 			Repos: []model.SessionRepo{
-				{Path: "/Users/mads/code/poppy", Name: "poppy", RepoID: "p1", Branch: "main", FirstSeen: now.Add(-2 * time.Hour), LastSeen: now.Add(-time.Hour)},
+				{Path: "/Users/mads/code/poppy", Name: "poppy", RepoID: "p1", Slug: "acme/poppy", Branch: "main", FirstSeen: now.Add(-2 * time.Hour), LastSeen: now.Add(-time.Hour)},
 				{Path: "/Users/mads/code/poppy", Name: "poppy", RepoID: "p1", Branch: "feature/auth", FirstSeen: now.Add(-time.Hour), LastSeen: now.Add(-4 * time.Minute)},
 			},
 		},
 		{
-			Machine: "laptop", Harness: "codex", SessionID: "quiet", Mailbox: "k1.quiet",
+			Machine: "laptop", Harness: "codex", SessionID: "quiet", NativeSessionID: "native-quiet", Mailbox: "k1.quiet",
 			FirstSeen: now.Add(-6 * time.Hour), LastSeen: now.Add(-5 * time.Hour),
 			Repos: []model.SessionRepo{{Path: "/Users/mads/code/notes", Name: "notes", RepoID: "p3", Branch: "main"}},
 		},
@@ -532,6 +532,7 @@ type sessionsResult struct {
 		Repos          []struct {
 			Repo   string `json:"repo"`
 			RepoID string `json:"repoId"`
+			Slug   string `json:"slug"`
 			Branch string `json:"branch"`
 		} `json:"repos"`
 	} `json:"sessions"`
@@ -563,6 +564,9 @@ func TestSessionsToolShowsHowToReachEachSession(t *testing.T) {
 	if len(live.Repos) != 2 || live.Repos[1].Branch != "feature/auth" || live.Repos[1].RepoID != "p1" {
 		t.Errorf("repos = %+v", live.Repos)
 	}
+	if live.Repos[0].Slug != "acme/poppy" || res.Sessions[1].Repos[0].Slug != "" {
+		t.Errorf("slugs = %q and %q", live.Repos[0].Slug, res.Sessions[1].Repos[0].Slug)
+	}
 	if res.Sessions[1].Active {
 		t.Error("a session quiet for five hours is reported active")
 	}
@@ -590,6 +594,46 @@ func TestSessionsToolFilters(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
 			t.Errorf("%s: got %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+func TestSessionsToolSessionIDs(t *testing.T) {
+	now := time.Now()
+	s, _ := newTestServer(now)
+	ids := func(n int) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = "x"
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want []string
+	}{
+		"by session id": {map[string]any{"session_ids": []any{"quiet"}}, []string{"quiet"}},
+		"by native id":  {map[string]any{"session_ids": []any{"native-quiet"}}, []string{"quiet"}},
+		"both":          {map[string]any{"session_ids": []any{"quiet", "live"}}, []string{"live", "quiet"}},
+		"unknown id":    {map[string]any{"session_ids": []any{"quiet", "nope"}}, []string{"quiet"}},
+		"with a filter": {map[string]any{"session_ids": []any{"quiet", "live"}, "active": true}, []string{"live"}},
+		"200 ids":       {map[string]any{"session_ids": ids(200)}, nil},
+	} {
+		var got []string
+		for _, sess := range callSessions(t, s, tc.args).Sessions {
+			got = append(got, sess.SessionID)
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: got %v, want %v", name, got, tc.want)
+		}
+	}
+
+	var res callToolResult
+	raw := exchange(t, s, "tools/call", map[string]any{"name": "sessions", "arguments": map[string]any{"session_ids": ids(201)}})
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || len(res.Content) == 0 || !strings.Contains(res.Content[0].Text, "200") {
+		t.Errorf("201 ids: result = %+v, want an error naming the limit of 200", res)
 	}
 }
 
