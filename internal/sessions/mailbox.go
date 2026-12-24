@@ -92,6 +92,62 @@ func MailboxSession(harness, sessionID string, getenv func(string) string) strin
 // nil client uses http.DefaultClient; the call is bounded by WhoamiTimeout
 // whatever the client's own settings.
 func Whoami(ctx context.Context, client *http.Client, baseURL, token, sessionID string) (string, error) {
+	answer, err := whoami(ctx, client, baseURL, token, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if answer.Address == "" {
+		return "", errors.New(strings.TrimRight(baseURL, "/") + "/v1/whoami returned no address")
+	}
+	return answer.Address, nil
+}
+
+// AgentName asks the mailbox server for the name of the agent acting as
+// sessionID. It is empty for a session with no agent or an agent with no name
+// yet.
+func AgentName(ctx context.Context, client *http.Client, baseURL, token, sessionID string) (string, error) {
+	answer, err := whoami(ctx, client, baseURL, token, sessionID)
+	if err != nil || answer.Agent == nil {
+		return "", err
+	}
+	return answer.Agent.Name, nil
+}
+
+// answerError marks a failure of one session's lookup that the server
+// answered, as opposed to a transport failure that will hit every lookup.
+type answerError struct{ error }
+
+// AgentNames maps each session id to its agent name. A session whose lookup
+// the server answered with an error, or with no name, is left out and the rest
+// are still looked up; a transport failure (Mailbox down) stops the loop so it
+// costs one timeout. No url or token gives no names.
+func AgentNames(ctx context.Context, baseURL, token string, ids []string) map[string]string {
+	names := map[string]string{}
+	if baseURL == "" || token == "" {
+		return names
+	}
+	for _, id := range ids {
+		name, err := AgentName(ctx, nil, baseURL, token, id)
+		var ans answerError
+		if err != nil && !errors.As(err, &ans) {
+			break
+		}
+		if name != "" {
+			names[id] = name
+		}
+	}
+	return names
+}
+
+type whoamiAnswer struct {
+	Address string `json:"address"`
+	Agent   *struct {
+		Name string `json:"name"`
+	} `json:"agent"`
+}
+
+func whoami(ctx context.Context, client *http.Client, baseURL, token, sessionID string) (whoamiAnswer, error) {
+	var answer whoamiAnswer
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -101,7 +157,7 @@ func Whoami(ctx context.Context, client *http.Client, baseURL, token, sessionID 
 	url := strings.TrimRight(baseURL, "/") + "/v1/whoami"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return answer, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-Mailbox-Session", sessionID)
@@ -109,21 +165,15 @@ func Whoami(ctx context.Context, client *http.Client, baseURL, token, sessionID 
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return answer, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s answered %s", url, resp.Status)
-	}
-	var answer struct {
-		Address string `json:"address"`
+		return answer, answerError{fmt.Errorf("%s answered %s", url, resp.Status)}
 	}
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return "", fmt.Errorf("%s: %w", url, err)
+		return answer, answerError{fmt.Errorf("%s: %w", url, err)}
 	}
-	if answer.Address == "" {
-		return "", errors.New(url + " returned no address")
-	}
-	return answer.Address, nil
+	return answer, nil
 }

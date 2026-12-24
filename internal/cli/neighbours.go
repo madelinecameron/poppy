@@ -98,6 +98,7 @@ func runNeighbours(ctx context.Context, args []string) error {
 		place = &p
 	}
 	res := sessions.Neighbours(fleet, self, place, time.Now(), *within)
+	res.SetAgents(agentNames(ctx, res.MailboxIDs()))
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -148,6 +149,9 @@ func printNeighbours(w io.Writer, res sessions.NeighboursResult) {
 		t.add("seen", n.LastSeenAgo)
 		if n.Mailbox != "" {
 			t.add("mailbox", n.Mailbox)
+		}
+		if n.Agent != "" {
+			t.add("agent", n.Agent)
 		}
 		if n.Status != "" {
 			t.add("status", n.Status)

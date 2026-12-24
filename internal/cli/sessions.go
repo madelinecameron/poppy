@@ -81,6 +81,27 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 	return errors.Join(cfgErr, h.Handle(ctx, payload))
 }
 
+// agentNames asks Mailbox for the agent name of each session id; see
+// sessions.AgentNames.
+func agentNames(ctx context.Context, ids []string) map[string]string {
+	cfg, err := config.Load()
+	if err != nil {
+		return map[string]string{}
+	}
+	return sessions.AgentNames(ctx, cfg.MailboxURL(), sessions.Token(os.Getenv), ids)
+}
+
+// mailboxIDs lists the ids of the sessions that have a mailbox address.
+func mailboxIDs(list []model.Session) []string {
+	ids := []string{}
+	for _, s := range list {
+		if s.Mailbox != "" {
+			ids = append(ids, s.SessionID)
+		}
+	}
+	return ids
+}
+
 // hasTerminal reports whether the hook runs under a controlling terminal,
 // which a session started from a terminal has and a launcher's usually lacks.
 func hasTerminal() bool {
@@ -169,20 +190,26 @@ func runSessions(ctx context.Context, args []string) error {
 	}
 	list := fleet.Sessions(filter)
 	if *asJSON {
-		if list == nil {
-			list = []model.Session{}
+		names := agentNames(ctx, mailboxIDs(list))
+		type namedSession struct {
+			model.Session
+			Agent string `json:"agent,omitempty"`
+		}
+		out := make([]namedSession, 0, len(list))
+		for _, s := range list {
+			out = append(out, namedSession{s, names[s.SessionID]})
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(list)
+		return enc.Encode(out)
 	}
-	printSessions(os.Stdout, list, filter.Now, *within)
+	printSessions(os.Stdout, list, agentNames(ctx, mailboxIDs(list)), filter.Now, *within)
 	return nil
 }
 
 // printSessions renders sessions one block each: who and where on the first
 // line, then how to reach it and every repository and branch it was in.
-func printSessions(w io.Writer, list []model.Session, now time.Time, within time.Duration) {
+func printSessions(w io.Writer, list []model.Session, names map[string]string, now time.Time, within time.Duration) {
 	if len(list) == 0 {
 		fmt.Fprintln(w, "No sessions match.")
 		return
@@ -217,6 +244,9 @@ func printSessions(w io.Writer, list []model.Session, now time.Time, within time
 			mailbox = paint(dim, "(none)")
 		}
 		details.add("mailbox", mailbox)
+		if name := names[s.SessionID]; name != "" {
+			details.add("agent", name)
+		}
 		if s.Status != nil {
 			details.add("status", s.Status.Text+paint(dim, " · "+relTime(s.Status.Set, now)))
 		}
