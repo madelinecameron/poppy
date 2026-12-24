@@ -105,10 +105,13 @@ seconds.
 ## Agent name
 
 `poppy sessions` and `poppy neighbours` show the name of the agent acting as
-each session that has a mailbox address, as an `agent` line. The name is read
-from Mailbox when the list is printed (`sessions.AgentName`); poppy keeps no
-copy. A session with no agent, an agent with no name yet, or a Mailbox that
-does not answer shows as it did before.
+each session that has a mailbox address, as an `agent` line, and as an `agent`
+field in their `--json` output and in the `sessions` and `neighbours` tools.
+The name is read from Mailbox when the list is printed
+(`sessions.AgentNames`); poppy keeps no copy. A session with no agent, an
+agent with no name yet, or a session Mailbox answers with an error shows as it
+did before, and the other sessions still get their names. If Mailbox does not
+answer at all, the lookup stops after one timeout and no names show.
 
 ## Neighbours
 

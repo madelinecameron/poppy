@@ -57,6 +57,7 @@ type NeighbourView struct {
 	Harness     string     `json:"harness"`
 	SessionID   string     `json:"sessionId"`
 	Mailbox     string     `json:"mailbox,omitempty"`
+	Agent       string     `json:"agent,omitempty"`
 	Branch      string     `json:"branch,omitempty"`
 	LastSeen    time.Time  `json:"lastSeen"`
 	LastSeenAgo string     `json:"lastSeenAgo"`
@@ -104,5 +105,23 @@ func Ago(d time.Duration) string {
 		return fmt.Sprintf("%dh ago", int(d.Hours()))
 	default:
 		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	}
+}
+
+// MailboxIDs lists the ids of the neighbours that have a mailbox address.
+func (r NeighboursResult) MailboxIDs() []string {
+	ids := []string{}
+	for _, n := range r.Neighbours {
+		if n.Mailbox != "" {
+			ids = append(ids, n.SessionID)
+		}
+	}
+	return ids
+}
+
+// SetAgents fills each neighbour's agent name from names, keyed by session id.
+func (r NeighboursResult) SetAgents(names map[string]string) {
+	for i := range r.Neighbours {
+		r.Neighbours[i].Agent = names[r.Neighbours[i].SessionID]
 	}
 }

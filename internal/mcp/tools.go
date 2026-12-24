@@ -482,6 +482,7 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		SessionID       string     `json:"sessionId"`
 		NativeSessionID string     `json:"nativeSessionId,omitempty"`
 		Mailbox         string     `json:"mailbox,omitempty"`
+		Agent           string     `json:"agent,omitempty"`
 		Active          bool       `json:"active"`
 		FirstSeen       time.Time  `json:"firstSeen"`
 		LastSeen        time.Time  `json:"lastSeen"`
@@ -492,14 +493,23 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		StatusSet       *time.Time `json:"statusSet,omitempty"`
 		Repos           []repoView `json:"repos"`
 	}
-	views := []sessionView{}
+	var picked []model.Session
+	var mailboxIDs []string
 	for _, sess := range fleet.Sessions(filter) {
 		if ids != nil && !ids[sess.SessionID] && !ids[sess.NativeSessionID] {
 			continue
 		}
+		picked = append(picked, sess)
+		if sess.Mailbox != "" {
+			mailboxIDs = append(mailboxIDs, sess.SessionID)
+		}
+	}
+	names := sessions.AgentNames(ctx, s.cfg.MailboxURL(), sessions.Token(os.Getenv), mailboxIDs)
+	views := []sessionView{}
+	for _, sess := range picked {
 		v := sessionView{
 			Machine: sess.Machine, Harness: sess.Harness, Origin: sess.Origin, SessionID: sess.SessionID, NativeSessionID: sess.NativeSessionID,
-			Mailbox: sess.Mailbox, Active: sess.Active(now, within),
+			Mailbox: sess.Mailbox, Agent: names[sess.SessionID], Active: sess.Active(now, within),
 			FirstSeen: sess.FirstSeen, LastSeen: sess.LastSeen,
 			LastSeenAgo: relative(now.Sub(sess.LastSeen)),
 			Ended:       sess.Ended, TranscriptPath: sess.TranscriptPath,
@@ -548,7 +558,9 @@ func neighboursTool(ctx context.Context, s *Server, args map[string]any) (string
 		place = &p
 	}
 	self, _ := sessions.SessionFromEnv(os.Getenv)
-	return jsonText(sessions.Neighbours(fleet, self, place, time.Now(), time.Duration(minutes)*time.Minute))
+	res := sessions.Neighbours(fleet, self, place, time.Now(), time.Duration(minutes)*time.Minute)
+	res.SetAgents(sessions.AgentNames(ctx, s.cfg.MailboxURL(), sessions.Token(os.Getenv), res.MailboxIDs()))
+	return jsonText(res)
 }
 
 func setStatusTool(ctx context.Context, s *Server, args map[string]any) (string, error) {

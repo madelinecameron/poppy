@@ -113,6 +113,32 @@ func AgentName(ctx context.Context, client *http.Client, baseURL, token, session
 	return answer.Agent.Name, nil
 }
 
+// answerError marks a failure of one session's lookup that the server
+// answered, as opposed to a transport failure that will hit every lookup.
+type answerError struct{ error }
+
+// AgentNames maps each session id to its agent name. A session whose lookup
+// the server answered with an error, or with no name, is left out and the rest
+// are still looked up; a transport failure (Mailbox down) stops the loop so it
+// costs one timeout. No url or token gives no names.
+func AgentNames(ctx context.Context, baseURL, token string, ids []string) map[string]string {
+	names := map[string]string{}
+	if baseURL == "" || token == "" {
+		return names
+	}
+	for _, id := range ids {
+		name, err := AgentName(ctx, nil, baseURL, token, id)
+		var ans answerError
+		if err != nil && !errors.As(err, &ans) {
+			break
+		}
+		if name != "" {
+			names[id] = name
+		}
+	}
+	return names
+}
+
 type whoamiAnswer struct {
 	Address string `json:"address"`
 	Agent   *struct {
@@ -144,10 +170,10 @@ func whoami(ctx context.Context, client *http.Client, baseURL, token, sessionID 
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusOK {
-		return answer, fmt.Errorf("%s answered %s", url, resp.Status)
+		return answer, answerError{fmt.Errorf("%s answered %s", url, resp.Status)}
 	}
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return answer, fmt.Errorf("%s: %w", url, err)
+		return answer, answerError{fmt.Errorf("%s: %w", url, err)}
 	}
 	return answer, nil
 }

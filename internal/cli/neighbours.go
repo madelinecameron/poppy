@@ -98,18 +98,13 @@ func runNeighbours(ctx context.Context, args []string) error {
 		place = &p
 	}
 	res := sessions.Neighbours(fleet, self, place, time.Now(), *within)
+	res.SetAgents(agentNames(ctx, res.MailboxIDs()))
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(res)
 	}
-	ids := make([]string, 0, len(res.Neighbours))
-	for _, n := range res.Neighbours {
-		if n.Mailbox != "" {
-			ids = append(ids, n.SessionID)
-		}
-	}
-	printNeighbours(os.Stdout, res, agentNames(ctx, ids))
+	printNeighbours(os.Stdout, res)
 	return nil
 }
 
@@ -129,7 +124,7 @@ func pullThrottled(ctx context.Context, pull func(context.Context) error) {
 	}
 }
 
-func printNeighbours(w io.Writer, res sessions.NeighboursResult, names map[string]string) {
+func printNeighbours(w io.Writer, res sessions.NeighboursResult) {
 	if res.Repo == nil {
 		fmt.Fprintln(w, "Not in a repository.")
 		return
@@ -155,8 +150,8 @@ func printNeighbours(w io.Writer, res sessions.NeighboursResult, names map[strin
 		if n.Mailbox != "" {
 			t.add("mailbox", n.Mailbox)
 		}
-		if name := names[n.SessionID]; name != "" {
-			t.add("agent", name)
+		if n.Agent != "" {
+			t.add("agent", n.Agent)
 		}
 		if n.Status != "" {
 			t.add("status", n.Status)

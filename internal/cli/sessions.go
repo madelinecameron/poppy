@@ -81,27 +81,25 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 	return errors.Join(cfgErr, h.Handle(ctx, payload))
 }
 
-// agentNames asks Mailbox for the agent name of each session id. It stops at
-// the first failure, so a Mailbox that is down costs one timeout and the
-// sessions show without names.
+// agentNames asks Mailbox for the agent name of each session id; see
+// sessions.AgentNames.
 func agentNames(ctx context.Context, ids []string) map[string]string {
-	names := map[string]string{}
 	cfg, err := config.Load()
 	if err != nil {
-		return names
+		return map[string]string{}
 	}
-	url, token := cfg.MailboxURL(), sessions.Token(os.Getenv)
-	if url == "" || token == "" {
-		return names
-	}
-	for _, id := range ids {
-		name, err := sessions.AgentName(ctx, nil, url, token, id)
-		if err != nil {
-			break
+	return sessions.AgentNames(ctx, cfg.MailboxURL(), sessions.Token(os.Getenv), ids)
+}
+
+// mailboxIDs lists the ids of the sessions that have a mailbox address.
+func mailboxIDs(list []model.Session) []string {
+	ids := []string{}
+	for _, s := range list {
+		if s.Mailbox != "" {
+			ids = append(ids, s.SessionID)
 		}
-		names[id] = name
 	}
-	return names
+	return ids
 }
 
 // hasTerminal reports whether the hook runs under a controlling terminal,
@@ -192,20 +190,20 @@ func runSessions(ctx context.Context, args []string) error {
 	}
 	list := fleet.Sessions(filter)
 	if *asJSON {
-		if list == nil {
-			list = []model.Session{}
+		names := agentNames(ctx, mailboxIDs(list))
+		type namedSession struct {
+			model.Session
+			Agent string `json:"agent,omitempty"`
+		}
+		out := make([]namedSession, 0, len(list))
+		for _, s := range list {
+			out = append(out, namedSession{s, names[s.SessionID]})
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(list)
+		return enc.Encode(out)
 	}
-	ids := make([]string, 0, len(list))
-	for _, s := range list {
-		if s.Mailbox != "" {
-			ids = append(ids, s.SessionID)
-		}
-	}
-	printSessions(os.Stdout, list, agentNames(ctx, ids), filter.Now, *within)
+	printSessions(os.Stdout, list, agentNames(ctx, mailboxIDs(list)), filter.Now, *within)
 	return nil
 }
 
