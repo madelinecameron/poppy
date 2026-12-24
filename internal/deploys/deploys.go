@@ -123,6 +123,8 @@ func Merge(previous, incoming model.Deploy) (model.Deploy, error) {
 	previous.WorkRefs = refs
 	if newerWatch(previous.Watch, incoming.Watch) {
 		previous.Watch = incoming.Watch
+		previous.RolledBack, previous.RolledBackTo, previous.RolledBackAt =
+			incoming.RolledBack, incoming.RolledBackTo, incoming.RolledBackAt
 	}
 	return previous, nil
 }

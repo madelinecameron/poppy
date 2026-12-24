@@ -159,3 +159,30 @@ func TestConcurrentWatchPublishKeepsLatestFinish(t *testing.T) {
 		t.Fatalf("final snapshot = %+v, %v; want finish %v", got, err, want)
 	}
 }
+
+func TestHistoryFieldsSurviveSaveAndWatchMerge(t *testing.T) {
+	dir := t.TempDir()
+	attempt, err := Parse([]byte(`{"id":"abc123","time":"2026-11-01T12:00:00Z","project":"workplace","env":"prod","service":"mailbox","ok":true,"revision":"new","previous_revision":"old","commits":["c1","c2"],"health_check":true,"watch":{"state":"watching","until":"2026-11-01T12:15:00Z"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishedAt := t0.Add(2 * time.Minute)
+	rolledBack := attempt
+	rolledBack.Watch = &model.DeployWatch{State: model.DeployWatchDone, Until: attempt.Watch.Until,
+		FinishedAt: &finishedAt, Result: "rolled_back", RolledBackTo: "old"}
+	rolledBack.RolledBack, rolledBack.RolledBackTo, rolledBack.RolledBackAt = true, "old", &finishedAt
+	for _, d := range []model.Deploy{attempt, rolledBack} {
+		if err := Save(dir, d, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := List(dir)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("list = %+v, %v", got, err)
+	}
+	d := got[0]
+	if d.PreviousRevision != "old" || strings.Join(d.Commits, ",") != "c1,c2" || !d.HealthCheck ||
+		!d.RolledBack || d.RolledBackTo != "old" || d.RolledBackAt == nil || !d.RolledBackAt.Equal(finishedAt) {
+		t.Fatalf("history fields lost: %+v", d)
+	}
+}

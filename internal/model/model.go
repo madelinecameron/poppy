@@ -592,28 +592,35 @@ func (f Fleet) Neighbours(self, repoID, name string, now time.Time, within time.
 // Deploy is one deploy of one service, as houseparty recorded it on the
 // machine that ran it. Stored at machines/<machine>/deploys/<id>.json.
 type Deploy struct {
-	ID           string        `json:"id"`
-	Time         time.Time     `json:"time"`
-	Project      string        `json:"project"`
-	Env          string        `json:"env"`
-	Service      string        `json:"service"`
-	Method       string        `json:"method,omitempty"`
-	Host         string        `json:"host,omitempty"`
-	OK           bool          `json:"ok"`
-	Error        string        `json:"error,omitempty"`
-	Duration     time.Duration `json:"duration_ns"`
-	User         string        `json:"user,omitempty"`
-	Machine      string        `json:"machine,omitempty"`
-	Version      string        `json:"houseparty_version,omitempty"`
-	Repo         string        `json:"repo,omitempty"`
-	Branch       string        `json:"branch,omitempty"`
-	Revision     string        `json:"revision,omitempty"`
-	WorkRef      string        `json:"work_ref,omitempty"`
-	WorkRefs     []string      `json:"work_refs,omitempty"`
-	PRURL        string        `json:"pr_url,omitempty"`
-	RolledBackTo string        `json:"rolled_back_to,omitempty"`
-	RolledBack   bool          `json:"rolled_back,omitempty"`
-	Watch        *DeployWatch  `json:"watch,omitempty"`
+	ID       string        `json:"id"`
+	Time     time.Time     `json:"time"`
+	Project  string        `json:"project"`
+	Env      string        `json:"env"`
+	Service  string        `json:"service"`
+	Method   string        `json:"method,omitempty"`
+	Host     string        `json:"host,omitempty"`
+	OK       bool          `json:"ok"`
+	Error    string        `json:"error,omitempty"`
+	Duration time.Duration `json:"duration_ns"`
+	User     string        `json:"user,omitempty"`
+	Machine  string        `json:"machine,omitempty"`
+	Version  string        `json:"houseparty_version,omitempty"`
+	Repo     string        `json:"repo,omitempty"`
+	Branch   string        `json:"branch,omitempty"`
+	Revision string        `json:"revision,omitempty"`
+	// PreviousRevision and Commits are what houseparty read from GitHub:
+	// the last good revision and the SHAs this deploy added, oldest first.
+	PreviousRevision string     `json:"previous_revision,omitempty"`
+	Commits          []string   `json:"commits,omitempty"`
+	WorkRef          string     `json:"work_ref,omitempty"`
+	WorkRefs         []string   `json:"work_refs,omitempty"`
+	PRURL            string     `json:"pr_url,omitempty"`
+	RolledBackTo     string     `json:"rolled_back_to,omitempty"`
+	RolledBack       bool       `json:"rolled_back,omitempty"`
+	RolledBackAt     *time.Time `json:"rolled_back_at,omitempty"`
+	// HealthCheck is whether the service declared a health check.
+	HealthCheck bool         `json:"health_check"`
+	Watch       *DeployWatch `json:"watch,omitempty"`
 }
 
 const (
