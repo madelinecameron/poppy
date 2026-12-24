@@ -81,6 +81,29 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 	return errors.Join(cfgErr, h.Handle(ctx, payload))
 }
 
+// agentNames asks Mailbox for the agent name of each session id. It stops at
+// the first failure, so a Mailbox that is down costs one timeout and the
+// sessions show without names.
+func agentNames(ctx context.Context, ids []string) map[string]string {
+	names := map[string]string{}
+	cfg, err := config.Load()
+	if err != nil {
+		return names
+	}
+	url, token := cfg.MailboxURL(), sessions.Token(os.Getenv)
+	if url == "" || token == "" {
+		return names
+	}
+	for _, id := range ids {
+		name, err := sessions.AgentName(ctx, nil, url, token, id)
+		if err != nil {
+			break
+		}
+		names[id] = name
+	}
+	return names
+}
+
 // hasTerminal reports whether the hook runs under a controlling terminal,
 // which a session started from a terminal has and a launcher's usually lacks.
 func hasTerminal() bool {
@@ -176,13 +199,19 @@ func runSessions(ctx context.Context, args []string) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(list)
 	}
-	printSessions(os.Stdout, list, filter.Now, *within)
+	ids := make([]string, 0, len(list))
+	for _, s := range list {
+		if s.Mailbox != "" {
+			ids = append(ids, s.SessionID)
+		}
+	}
+	printSessions(os.Stdout, list, agentNames(ctx, ids), filter.Now, *within)
 	return nil
 }
 
 // printSessions renders sessions one block each: who and where on the first
 // line, then how to reach it and every repository and branch it was in.
-func printSessions(w io.Writer, list []model.Session, now time.Time, within time.Duration) {
+func printSessions(w io.Writer, list []model.Session, names map[string]string, now time.Time, within time.Duration) {
 	if len(list) == 0 {
 		fmt.Fprintln(w, "No sessions match.")
 		return
@@ -217,6 +246,9 @@ func printSessions(w io.Writer, list []model.Session, now time.Time, within time
 			mailbox = paint(dim, "(none)")
 		}
 		details.add("mailbox", mailbox)
+		if name := names[s.SessionID]; name != "" {
+			details.add("agent", name)
+		}
 		if s.Status != nil {
 			details.add("status", s.Status.Text+paint(dim, " · "+relTime(s.Status.Set, now)))
 		}

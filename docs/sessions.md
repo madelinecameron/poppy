@@ -102,6 +102,14 @@ the server. A status appears in `poppy sessions`, the `sessions` and
 `neighbours` tools, and reaches the hub like a branch switch, within about 15
 seconds.
 
+## Agent name
+
+`poppy sessions` and `poppy neighbours` show the name of the agent acting as
+each session that has a mailbox address, as an `agent` line. The name is read
+from Mailbox when the list is printed (`sessions.AgentName`); poppy keeps no
+copy. A session with no agent, an agent with no name yet, or a Mailbox that
+does not answer shows as it did before.
+
 ## Neighbours
 
 `poppy neighbours` lists the other sessions working in the repository of the

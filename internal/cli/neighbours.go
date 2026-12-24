@@ -103,7 +103,13 @@ func runNeighbours(ctx context.Context, args []string) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(res)
 	}
-	printNeighbours(os.Stdout, res)
+	ids := make([]string, 0, len(res.Neighbours))
+	for _, n := range res.Neighbours {
+		if n.Mailbox != "" {
+			ids = append(ids, n.SessionID)
+		}
+	}
+	printNeighbours(os.Stdout, res, agentNames(ctx, ids))
 	return nil
 }
 
@@ -123,7 +129,7 @@ func pullThrottled(ctx context.Context, pull func(context.Context) error) {
 	}
 }
 
-func printNeighbours(w io.Writer, res sessions.NeighboursResult) {
+func printNeighbours(w io.Writer, res sessions.NeighboursResult, names map[string]string) {
 	if res.Repo == nil {
 		fmt.Fprintln(w, "Not in a repository.")
 		return
@@ -148,6 +154,9 @@ func printNeighbours(w io.Writer, res sessions.NeighboursResult) {
 		t.add("seen", n.LastSeenAgo)
 		if n.Mailbox != "" {
 			t.add("mailbox", n.Mailbox)
+		}
+		if name := names[n.SessionID]; name != "" {
+			t.add("agent", name)
 		}
 		if n.Status != "" {
 			t.add("status", n.Status)
