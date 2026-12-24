@@ -19,11 +19,7 @@ concurrency:
 
 jobs:
   release:
-    # Only the newest commit: its own test run releases what came before it.
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_sha == github.sha
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
