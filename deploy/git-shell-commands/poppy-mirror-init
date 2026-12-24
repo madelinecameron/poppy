@@ -17,3 +17,4 @@ esac
 
 mkdir -p "$1"
 git init --bare --quiet "$1"
+git --git-dir="$1" config core.fsync all

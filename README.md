@@ -28,7 +28,11 @@ On the always-on machine, create the shared state repository once:
 
 ```sh
 git init --bare -b state ~/poppy-hub.git
+git -C ~/poppy-hub.git config core.fsync all
 ```
+
+The second command makes git flush every pushed object to disk. Without it, a
+crash or power loss can leave empty object files, and the hub stops working.
 
 On each machine, point poppy at it and start the agent:
 

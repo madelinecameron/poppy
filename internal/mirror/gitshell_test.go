@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/madelinecameron/poppy/internal/gitx"
 	"github.com/madelinecameron/poppy/internal/snapshot"
 )
 
@@ -70,6 +71,9 @@ func TestPushAndFetchThroughGitShellAccount(t *testing.T) {
 	}
 	if err := m.Push(ctx, repo.Path, "devbox"); err != nil {
 		t.Fatalf("second push to an existing mirror: %v", err)
+	}
+	if got, err := gitx.New(m.relPath()).Run(ctx, "config", "--get", "core.fsync"); err != nil || got != "all" {
+		t.Errorf("mirror core.fsync = %q (err %v), want all", got, err)
 	}
 
 	other, _ := dirtyRepoWithSnapshot(t, "laptop")

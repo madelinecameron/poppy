@@ -18,6 +18,18 @@ poppy hub-check --no-fsck            # zero-length search only
 poppy hub-check --local --repo PATH  # check a repository on this machine
 ```
 
+## Preventing the damage
+
+By default git does not flush loose objects to disk, and a small push arrives
+as loose objects. Turn the flush on in the hub:
+
+```sh
+git -C ~/poppy-hub.git config core.fsync all
+```
+
+poppy sets this itself in its local copy of the hub and in the snapshot
+mirrors it creates.
+
 ## Results
 
 The result is `clean` only when both checks ran and found nothing. If a check
