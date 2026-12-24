@@ -82,7 +82,11 @@ func (m *Mirror) Ensure(ctx context.Context) error {
 		if err := os.MkdirAll(m.relPath(), 0o755); err != nil {
 			return err
 		}
-		_, err := gitx.New(m.relPath()).Run(ctx, "init", "--bare", "--quiet", ".")
+		git := gitx.New(m.relPath())
+		if _, err := git.Run(ctx, "init", "--bare", "--quiet", "."); err != nil {
+			return err
+		}
+		_, err := git.Run(ctx, "config", "core.fsync", "all")
 		return err
 	}
 	return m.ssh(ctx, InitCommand+" "+shell.Quote(m.relPath()))

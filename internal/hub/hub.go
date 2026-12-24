@@ -109,12 +109,15 @@ func (s *Store) ensure(ctx context.Context) error {
 }
 
 // configure pins an identity so commits succeed regardless of global git
-// configuration, and keeps the origin URL in step with the config file.
+// configuration, and keeps the origin URL in step with the config file. It
+// also makes git flush loose objects to disk, which it does not do by default:
+// a machine that stops suddenly would otherwise keep empty files.
 func (s *Store) configure(ctx context.Context) error {
 	for _, kv := range [][2]string{
 		{"user.name", "poppy"},
 		{"user.email", "poppy@localhost"},
 		{"commit.gpgsign", "false"},
+		{"core.fsync", "all"},
 	} {
 		if _, err := s.git.Run(ctx, "config", kv[0], kv[1]); err != nil {
 			return err

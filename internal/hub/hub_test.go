@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -636,4 +637,30 @@ func TestMachineStartedOfflineJoinsWithAShallowFetch(t *testing.T) {
 		t.Fatalf("offline publish: pushed=%v err=%v", pushed, err)
 	}
 	requireJoined(t, openStore(t, dir, remote), remote)
+}
+
+// A push of a few objects arrives loose, and git leaves loose objects to the
+// kernel's own schedule unless told otherwise.
+func TestOpenFlushesObjectsToDisk(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "hub")
+	openStore(t, dir, "")
+	git := gitx.New(dir)
+	if _, err := git.Run(ctx, "config", "--unset", "core.fsync"); err != nil {
+		t.Fatal(err)
+	}
+
+	openStore(t, dir, "")
+	trace := filepath.Join(t.TempDir(), "trace")
+	git.Extra = []string{"GIT_TRACE2_EVENT=" + trace}
+	if _, err := git.Run(ctx, "commit", "--allow-empty", "--quiet", "-m", "x"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"name":"hardware-flush"`) {
+		t.Error("a commit in an existing hub copy was not flushed to disk")
+	}
 }
