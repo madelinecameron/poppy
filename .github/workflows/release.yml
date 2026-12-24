@@ -1,9 +1,12 @@
 name: Release
 
-# A feat or fix merged since the last tag tags the next version and opens a
-# dotfiles PR that pins it (madelinecameron/factory ci/release).
+# When the tests pass on main, a feat or fix since the last tag that changed
+# the tool tags the next version, and dotfiles pins it (madelinecameron/factory
+# ci/release).
 on:
-  push:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
     branches: [main]
 
 permissions:
@@ -12,15 +15,18 @@ permissions:
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Check out full history
+      - name: Check out the tested commit with full history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v6
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
       # poppy is public and factory is private, and a public repo cannot use
