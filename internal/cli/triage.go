@@ -16,7 +16,7 @@ func runTriage(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("triage", flag.ContinueOnError)
 	machine := fs.String("machine", "", "only this machine")
 	action := fs.String("action", "", "only this action")
-	all := fs.Bool("all", false, "include repositories that need nothing (action leave)")
+	showAll := fs.Bool("all", false, "include repositories that need nothing (action leave)")
 	asJSON := fs.Bool("json", false, "emit the proposals as JSON")
 	noPull := fs.Bool("no-pull", false, "skip fetching the latest fleet state")
 	if err := fs.Parse(args); err != nil {
@@ -26,7 +26,7 @@ func runTriage(ctx context.Context, args []string) error {
 		return fmt.Errorf("unknown action %q; valid actions: %s", *action, strings.Join(triage.Actions, ", "))
 	}
 
-	_, store, err := setupRead(ctx)
+	cfg, store, err := setupRead(ctx)
 	if err != nil {
 		return err
 	}
@@ -38,14 +38,16 @@ func runTriage(ctx context.Context, args []string) error {
 		return err
 	}
 
+	staleAfter := time.Duration(cfg.StaleAfterSeconds) * time.Second
 	var picked []triage.Proposal
-	for _, p := range triage.Propose(fleet, time.Now()) {
+	proposals := triage.Propose(fleet, time.Now(), staleAfter)
+	for _, p := range proposals {
 		if (*machine != "" && p.Machine != *machine) || (*action != "" && p.Action != *action) {
 			continue
 		}
 		picked = append(picked, p)
 	}
-	report := triage.NewReport(picked, *all || *action == triage.Leave)
+	report := triage.NewReport(picked, *showAll || *action == triage.Leave)
 
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -53,7 +55,14 @@ func runTriage(ctx context.Context, args []string) error {
 		return enc.Encode(report)
 	}
 	if report.Count == 0 {
-		fmt.Println(paint(green, "No stranded work anywhere in the fleet."))
+		switch {
+		case len(proposals) == 0:
+			fmt.Println(paint(green, "No stranded work anywhere in the fleet."))
+		case len(picked) == 0:
+			fmt.Println("No proposals match --machine/--action.")
+		default:
+			fmt.Println(paint(green, "Nothing needs action; use --all to list repositories that need nothing."))
+		}
 		return nil
 	}
 

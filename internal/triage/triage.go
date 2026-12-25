@@ -34,8 +34,6 @@ var Actions = []string{
 }
 
 const (
-	// StaleAfter matches the default heartbeat staleness in the config.
-	StaleAfter    = time.Hour
 	longDirty     = 14 * 24 * time.Hour
 	longUntouched = 90 * 24 * time.Hour
 )
@@ -75,11 +73,12 @@ func NewReport(ps []Proposal, all bool) Report {
 }
 
 // Propose returns one proposal for every repository that is at risk or has a
-// branch whose upstream is gone, ordered by rule, then oldest first.
-func Propose(fleet model.Fleet, now time.Time) []Proposal {
+// branch whose upstream is gone, ordered by rule, then oldest first. A machine
+// whose heartbeat is older than staleAfter is marked stale.
+func Propose(fleet model.Fleet, now time.Time, staleAfter time.Duration) []Proposal {
 	out := []Proposal{}
 	for _, m := range fleet.Machines {
-		stale := m.Stale(now, StaleAfter)
+		stale := m.Stale(now, staleAfter)
 		for _, r := range m.Repos {
 			if !r.AtRisk() && !anyGone(r) {
 				continue
@@ -130,10 +129,11 @@ func propose(r model.Repo, now time.Time) Proposal {
 	case r.Claim != nil:
 		return set(3, DropCopy, fmt.Sprintf("%s now holds this work", r.Claim.By))
 	case len(r.UnpushedBranches()) > 0:
-		remote := pickRemote(r.Remotes)
+		fallback := pickRemote(r.Remotes)
 		var cmds []string
 		for _, b := range r.UnpushedBranches() {
 			p.Branches = append(p.Branches, b.Name)
+			remote := branchRemote(b, r.Remotes, fallback)
 			cmds = append(cmds, fmt.Sprintf("git -C %s push -u %s %s",
 				shell.Quote(r.Path), shell.Quote(remote), shell.Quote(b.Name)))
 		}
@@ -181,6 +181,17 @@ func anyGone(r model.Repo) bool {
 		}
 	}
 	return false
+}
+
+// branchRemote is the remote a branch already tracks, or fallback when it has
+// no upstream on a known remote.
+func branchRemote(b model.Branch, remotes map[string]string, fallback string) string {
+	if name, _, ok := strings.Cut(b.Upstream, "/"); ok {
+		if _, known := remotes[name]; known {
+			return name
+		}
+	}
+	return fallback
 }
 
 func pickRemote(remotes map[string]string) string {

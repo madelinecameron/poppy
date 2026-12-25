@@ -353,7 +353,7 @@ func triageWork(ctx context.Context, s *Server, _ map[string]any) (string, error
 	if err != nil {
 		return "", err
 	}
-	return jsonText(triage.NewReport(triage.Propose(fleet, time.Now()), false))
+	return jsonText(triage.NewReport(triage.Propose(fleet, time.Now(), time.Duration(s.cfg.StaleAfterSeconds)*time.Second), false))
 }
 
 // secretFindings reports where credentials are, and only where. There is no

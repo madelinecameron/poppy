@@ -33,7 +33,7 @@ func one(t *testing.T, r model.Repo) Proposal {
 	ps := Propose(model.Fleet{Machines: []model.MachineState{{
 		Manifest: model.Manifest{Machine: "m", Heartbeat: now},
 		Repos:    []model.Repo{r},
-	}}}, now)
+	}}}, now, time.Hour)
 	if len(ps) != 1 {
 		t.Fatalf("got %d proposals, want 1", len(ps))
 	}
@@ -101,7 +101,7 @@ func TestRules(t *testing.T) {
 
 func TestCleanRepoIsNotListed(t *testing.T) {
 	f := model.Fleet{Machines: []model.MachineState{{Repos: []model.Repo{repo(func(*model.Repo) {})}}}}
-	if ps := Propose(f, now); len(ps) != 0 {
+	if ps := Propose(f, now, time.Hour); len(ps) != 0 {
 		t.Errorf("got %d proposals for a clean repo", len(ps))
 	}
 }
@@ -121,6 +121,34 @@ func TestPushCommandsAndRemote(t *testing.T) {
 	}))
 	if !strings.Contains(p.Commands[0], "push -u 'origin' 'main'") {
 		t.Errorf("origin not preferred: %q", p.Commands)
+	}
+}
+
+func TestPushUsesTheBranchsOwnRemote(t *testing.T) {
+	p := one(t, repo(func(r *model.Repo) {
+		r.Remotes = map[string]string{"origin": "o", "fork": "f"}
+		r.Branches = []model.Branch{
+			{Name: "a", SHA: "a", Upstream: "fork/a", Ahead: 1},
+			{Name: "b", SHA: "b"},
+		}
+	}))
+	if len(p.Commands) != 2 ||
+		!strings.Contains(p.Commands[0], "push -u 'fork' 'a'") ||
+		!strings.Contains(p.Commands[1], "push -u 'origin' 'b'") {
+		t.Errorf("commands = %q", p.Commands)
+	}
+}
+
+func TestStaleFollowsTheGivenThreshold(t *testing.T) {
+	f := model.Fleet{Machines: []model.MachineState{{
+		Manifest: model.Manifest{Machine: "m", Heartbeat: *ago(2 * time.Hour)},
+		Repos:    []model.Repo{repo(func(r *model.Repo) { r.Stashes = 1 })},
+	}}}
+	if ps := Propose(f, now, 3*time.Hour); ps[0].Stale {
+		t.Error("marked stale under a 3h threshold")
+	}
+	if ps := Propose(f, now, time.Hour); !ps[0].Stale {
+		t.Error("not marked stale under a 1h threshold")
 	}
 }
 
@@ -153,7 +181,7 @@ func TestStaleMachineIsListedAndMarked(t *testing.T) {
 		Manifest: model.Manifest{Machine: "old", Heartbeat: *ago(5 * time.Hour)},
 		Repos:    []model.Repo{repo(func(r *model.Repo) { r.Stashes = 1 })},
 	}}}
-	ps := Propose(f, now)
+	ps := Propose(f, now, time.Hour)
 	if len(ps) != 1 || !ps[0].Stale {
 		t.Errorf("proposals = %+v, want one marked stale", ps)
 	}
@@ -171,7 +199,7 @@ func TestOrderIsRuleThenOldest(t *testing.T) {
 		mk("old", func(r *model.Repo) { r.Dirty, r.DirtySince = dirty, ago(3*day) }),
 	}}}}
 	var names []string
-	for _, p := range Propose(f, now) {
+	for _, p := range Propose(f, now, time.Hour) {
 		names = append(names, p.Repo)
 	}
 	if got := strings.Join(names, ","); got != "old,new,stash" {
