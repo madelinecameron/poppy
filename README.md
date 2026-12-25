@@ -49,6 +49,7 @@ poppy daemon --install
 ```sh
 poppy status              # every machine and the work at risk on it
 poppy dirty               # uncommitted work across all machines, oldest first
+poppy triage              # propose one next action per repo with stranded work; changes nothing
 poppy find auth-refactor  # which machines have this branch or repository
 poppy restore             # recover the last snapshot of this repository
 poppy grab laptop:api     # bring uncommitted work from another machine here

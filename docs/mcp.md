@@ -7,6 +7,7 @@ on any machine can answer questions about all of them. The server is read-only.
 |------|---------|
 | `fleet_status` | Every machine, when it last reported, and its dirty, unpushed, at-risk, and backed-up counts |
 | `dirty_trees` | Uncommitted work across all machines, oldest first |
+| `triage` | One proposed next action per repository with stranded work, with the reason and the commands to run. Proposes only |
 | `find_work` | Where a repository or branch exists |
 | `repo_state` | The full state of one repository |
 | `snapshot_history` | Saved snapshots of a repository |

@@ -12,6 +12,7 @@ import (
 	"github.com/madelinecameron/poppy/internal/secrets"
 	"github.com/madelinecameron/poppy/internal/sessions"
 	"github.com/madelinecameron/poppy/internal/snapshot"
+	"github.com/madelinecameron/poppy/internal/triage"
 )
 
 // registry lists the tools the server exposes. All but set_status only read.
@@ -39,6 +40,15 @@ func registry() []tool {
 				Annotations: readOnly(),
 			},
 			handle: dirtyTrees,
+		},
+		{
+			descriptor: toolDescriptor{
+				Name:        "triage",
+				Description: "One proposed next action for each repository holding stranded work (back-up, push, drop-copy, and so on), with the reason and the exact commands. Proposes only; changes nothing.",
+				InputSchema: noArgs,
+				Annotations: readOnly(),
+			},
+			handle: triageWork,
 		},
 		{
 			descriptor: toolDescriptor{
@@ -336,6 +346,14 @@ func dirtyTrees(ctx context.Context, s *Server, _ map[string]any) (string, error
 		Count int     `json:"count"`
 		Dirty []entry `json:"dirty"`
 	}{Count: len(entries), Dirty: entries})
+}
+
+func triageWork(ctx context.Context, s *Server, _ map[string]any) (string, error) {
+	fleet, err := s.fleet(ctx)
+	if err != nil {
+		return "", err
+	}
+	return jsonText(triage.NewReport(triage.Propose(fleet, time.Now(), time.Duration(s.cfg.StaleAfterSeconds)*time.Second), false))
 }
 
 // secretFindings reports where credentials are, and only where. There is no

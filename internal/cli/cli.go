@@ -19,6 +19,7 @@ usage: poppy <command> [flags]
 commands:
   status      fleet overview: machines, dirty trees, unpushed work
   dirty       every dirty working tree in the fleet, oldest first
+  triage      propose one next action for each repository with stranded work
   find        locate a repository or branch across machines
   machines    agents, versions, and heartbeats
               ("machines retire <name>" drops a dead machine from the hub)
@@ -68,6 +69,8 @@ func Main(ctx context.Context, args []string) int {
 		err = runStatus(ctx, rest)
 	case "dirty":
 		err = runDirty(ctx, rest)
+	case "triage":
+		err = runTriage(ctx, rest)
 	case "find":
 		err = runFind(ctx, rest)
 	case "machines":

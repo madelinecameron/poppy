@@ -11,6 +11,7 @@ import (
 	"github.com/madelinecameron/poppy/internal/config"
 	"github.com/madelinecameron/poppy/internal/model"
 	"github.com/madelinecameron/poppy/internal/secrets"
+	"github.com/madelinecameron/poppy/internal/triage"
 )
 
 // fakeSource serves a fixed fleet, standing in for the hub store.
@@ -165,7 +166,7 @@ func TestToolsListReturnsEverySchema(t *testing.T) {
 	}
 	// The value says whether the tool only reads.
 	want := map[string]bool{
-		"fleet_status": true, "dirty_trees": true, "find_work": true,
+		"fleet_status": true, "dirty_trees": true, "find_work": true, "triage": true,
 		"repo_state": true, "snapshot_history": true, "secret_findings": true,
 		"where_was_i": true, "sessions": true, "neighbours": true, "deploys": true,
 		"set_status": false,
@@ -675,5 +676,29 @@ func TestDeploysToolListsNewestFirstAndFilters(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") || res.Count != len(tc.want) {
 			t.Errorf("%s: got %v (count %d), want %v", name, got, res.Count, tc.want)
 		}
+	}
+}
+
+func TestTriageToolProposesAndMatchesTheCLIShape(t *testing.T) {
+	s, _ := newTestServer(time.Now())
+	var got triage.Report
+	if err := json.Unmarshal([]byte(callTool(t, s, "triage", nil)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Count == 0 || got.Count != len(got.Proposals) {
+		t.Fatalf("count = %d with %d proposals", got.Count, len(got.Proposals))
+	}
+	for _, p := range got.Proposals {
+		if p.Action == triage.Leave {
+			t.Errorf("%s: leave must be hidden", p.Repo)
+		}
+	}
+	// api has two unpushed commits on devbox.
+	found := false
+	for _, p := range got.Proposals {
+		found = found || (p.Repo == "api" && p.Action == triage.Push && p.Machine == "devbox")
+	}
+	if !found {
+		t.Errorf("no push proposal for api: %+v", got.Proposals)
 	}
 }
