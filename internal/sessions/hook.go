@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madelinecameron/poppy/internal/collect"
 	"github.com/madelinecameron/poppy/internal/gitx"
 	"github.com/madelinecameron/poppy/internal/model"
 )
@@ -44,7 +45,7 @@ const MaxRepos = 50
 // session.
 const MaxHeads = 100
 
-// gitTimeout bounds each of the two git calls a hook makes. A hook that hangs holds up
+// gitTimeout bounds each git call a hook makes. A hook that hangs holds up
 // the user's prompt.
 const gitTimeout = 2 * time.Second
 
@@ -62,6 +63,9 @@ type Payload struct {
 	Event           string `json:"hook_event_name"`
 	// Source says why a session started: startup, resume, or clear.
 	Source string `json:"source"`
+	// AgentID is set on events a Claude Code subagent fires. They carry the
+	// parent's session_id, so they land on the parent's record.
+	AgentID string `json:"agent_id"`
 }
 
 // ParsePayload decodes a hook payload. Only a session id is required, since
@@ -86,6 +90,33 @@ type Hook struct {
 	// Address looks up the session's mailbox address. It is called at
 	// SessionStart only, and nil skips the lookup.
 	Address func(ctx context.Context, sessionID string) (string, error)
+	// Getenv reads the launcher's environment; nil means os.Getenv.
+	Getenv func(string) string
+	// Interactive reports whether the session was started from a terminal.
+	// Nil means it cannot be told.
+	Interactive func() bool
+}
+
+// OriginEnv is the environment variable a launcher sets to say who started
+// the session.
+const OriginEnv = "POPPY_SESSION_ORIGIN"
+
+// origin decides a new session's origin: the launcher's variable, then
+// whether a terminal started it. It never looks at how the session behaves.
+func (h Hook) origin() string {
+	getenv := h.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	switch v := strings.TrimSpace(getenv(OriginEnv)); v {
+	case model.OriginFactory, model.OriginOperator, model.OriginAutomation:
+		return v
+	case "":
+		if h.Interactive != nil && h.Interactive() {
+			return model.OriginHuman
+		}
+	}
+	return model.OriginUnknown
 }
 
 // Handle records one event. The record is written even when part of the work
@@ -120,7 +151,7 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 	before.Repos = append([]model.SessionRepo(nil), rec.Repos...)
 
 	if !found {
-		rec = model.Session{SessionID: p.SessionID, FirstSeen: now}
+		rec = model.Session{SessionID: p.SessionID, FirstSeen: now, Origin: model.OriginUnknown}
 	}
 	if p.NativeSessionID != "" && p.NativeSessionID != p.SessionID {
 		rec.NativeSessionID = p.NativeSessionID
@@ -137,6 +168,11 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 
 	switch p.Event {
 	case EventSessionStart:
+		// A subagent's events are filed under its parent's session and never
+		// change the parent's origin, whatever the subagent's environment says.
+		if p.AgentID == "" && (!found || rec.Origin == model.OriginUnknown) {
+			rec.Origin = h.origin()
+		}
 		// A resumed session is live again whatever ended it before.
 		rec.Ended = nil
 		if h.Address != nil {
@@ -158,7 +194,7 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 		case err != nil:
 			problems = append(problems, err)
 		case top != "":
-			touchRepo(&rec, top, branch, headCommit(ctx, top), now)
+			touchRepo(&rec, top, branch, headCommit(ctx, top), now, func() string { return repoSlug(ctx, top) })
 		}
 	}
 
@@ -175,12 +211,14 @@ func (h Hook) Handle(ctx context.Context, p Payload) error {
 
 // touchRepo records that the session is in the repository at top on branch.
 // Returning to a repository and branch it was in before updates that entry
-// rather than adding a second one.
-func touchRepo(rec *model.Session, top, branch, head string, now time.Time) {
+// rather than adding a second one. entries for top without a slug get one
+// from slug.
+func touchRepo(rec *model.Session, top, branch, head string, now time.Time, slug func() string) {
 	for i := range rec.Repos {
 		if rec.Repos[i].Path == top && rec.Repos[i].Branch == branch {
 			rec.Repos[i].LastSeen = now
 			rec.Repos[i].Heads = addHead(rec.Repos[i].Heads, head)
+			fillSlug(rec, top, slug)
 			return
 		}
 	}
@@ -197,6 +235,23 @@ func touchRepo(rec *model.Session, top, branch, head string, now time.Time) {
 		}
 		rec.Repos = append(rec.Repos[:oldest], rec.Repos[oldest+1:]...)
 	}
+	fillSlug(rec, top, slug)
+}
+
+// fillSlug gives every entry for the repository at top that has no slug the
+// repository's slug. slug is called once, and only when an entry needs it.
+func fillSlug(rec *model.Session, top string, slug func() string) {
+	var s string
+	asked := false
+	for i := range rec.Repos {
+		if rec.Repos[i].Path != top || rec.Repos[i].Slug != "" {
+			continue
+		}
+		if !asked {
+			s, asked = slug(), true
+		}
+		rec.Repos[i].Slug = s
+	}
 }
 
 // addHead appends head unless it is the latest one already recorded, keeping
@@ -212,6 +267,14 @@ func addHead(heads []string, head string) []string {
 	return heads
 }
 
+// repoSlug returns the owner/name of the repository's remote, or "" when it
+// has none or git is slow or fails.
+func repoSlug(ctx context.Context, top string) string {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	return Slug(collect.Remote(ctx, top))
+}
+
 // headCommit returns the commit HEAD points at in the working tree at top, or
 // "" on a branch with no commits yet.
 func headCommit(ctx context.Context, top string) string {
@@ -225,8 +288,8 @@ func headCommit(ctx context.Context, top string) string {
 }
 
 // material reports whether a record changed in a way another agent would want
-// to hear about before the next scheduled publish: a new repository or
-// branch, a mailbox address, an end, or a new transcript. A later LastSeen
+// to hear about before the next scheduled publish: a new repository,
+// branch or slug, a mailbox address, an end, or a new transcript. A later LastSeen
 // alone is not one; it rides the regular scan.
 func material(before, after model.Session) bool {
 	if before.NativeSessionID != after.NativeSessionID || before.Mailbox != after.Mailbox ||
@@ -237,7 +300,8 @@ func material(before, after model.Session) bool {
 		return true
 	}
 	for i := range before.Repos {
-		if before.Repos[i].Path != after.Repos[i].Path || before.Repos[i].Branch != after.Repos[i].Branch {
+		if before.Repos[i].Path != after.Repos[i].Path || before.Repos[i].Branch != after.Repos[i].Branch ||
+			before.Repos[i].Slug != after.Repos[i].Slug {
 			return true
 		}
 	}

@@ -564,3 +564,154 @@ func TestAddHeadKeepsTheMostRecent(t *testing.T) {
 		t.Errorf("kept %d heads, last %q", len(heads), heads[len(heads)-1])
 	}
 }
+
+func startOrigin(t *testing.T, h Hook, id, agentID string, env map[string]string, tty bool) string {
+	t.Helper()
+	h.Getenv = func(k string) string { return env[k] }
+	h.Interactive = func() bool { return tty }
+	if err := h.Handle(context.Background(), Payload{SessionID: id, AgentID: agentID, Event: EventSessionStart}); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _ := Load(h.Dir, id)
+	return rec.Origin
+}
+
+func TestHookRecordsOrigin(t *testing.T) {
+	h, _ := newHook(t, Claude)
+	for _, c := range []struct {
+		name, want string
+		env        map[string]string
+		tty        bool
+	}{
+		{"factory", "factory", map[string]string{OriginEnv: "factory"}, false},
+		{"operator", "operator", map[string]string{OriginEnv: "operator"}, true},
+		{"unset terminal", "human", nil, true},
+		{"empty terminal", "human", map[string]string{OriginEnv: ""}, true},
+		{"unset no terminal", "unknown", nil, false},
+		{"bogus", "unknown", map[string]string{OriginEnv: "bogus"}, true},
+		{"human is not launcher-settable", "unknown", map[string]string{OriginEnv: "human"}, true},
+	} {
+		if got := startOrigin(t, h, "s-"+c.name, "", c.env, c.tty); got != c.want {
+			t.Errorf("%s: origin %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// subagentEventAssumed is shaped after Claude Code's documented hook input
+// for a subagent: the parent's session_id plus agent_id. Not captured live.
+const subagentEventAssumed = `{"session_id":"parent","hook_event_name":"SessionStart","agent_id":"agent-1","agent_type":"general-purpose","cwd":"/tmp"}`
+
+func TestSubagentKeepsParentOrigin(t *testing.T) {
+	h, _ := newHook(t, Claude)
+	startOrigin(t, h, "parent", "", map[string]string{OriginEnv: "factory"}, false)
+	p, err := ParsePayload([]byte(subagentEventAssumed))
+	if err != nil || p.AgentID == "" {
+		t.Fatalf("payload %+v err %v", p, err)
+	}
+	h.Getenv = func(k string) string { return map[string]string{OriginEnv: "automation"}[k] }
+	if err := h.Handle(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _ := Load(h.Dir, "parent")
+	if rec.Origin != "factory" {
+		t.Errorf("origin %q, want factory", rec.Origin)
+	}
+}
+
+func TestRecordWithoutOriginReadsUnknown(t *testing.T) {
+	h, _ := newHook(t, Claude)
+	old := `{"schema":1,"harness":"claude","sessionId":"old","firstSeen":"2026-01-01T00:00:00Z","lastSeen":"2026-01-01T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(h.Dir, FileName("old")), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := Load(h.Dir, "old")
+	if err != nil || rec.Origin != "unknown" {
+		t.Fatalf("origin %q err %v, want unknown", rec.Origin, err)
+	}
+}
+
+func TestHookRecordsTheSameSlugForSSHAndHTTPSRemotes(t *testing.T) {
+	var slugs []string
+	for i, url := range []string{"git@github.com:Acme/Widgets.git", "https://github.com/Acme/Widgets"} {
+		repo := gittest.New(t, "main")
+		repo.Commit("init", "a.txt", "one\n")
+		repo.Git("remote", "add", "origin", url)
+		h, _ := newHook(t, Claude)
+		mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+		slugs = append(slugs, mustLoad(t, h, "s1").Repos[0].Slug)
+		if slugs[i] != "acme/widgets" {
+			t.Errorf("slug for %s = %q, want acme/widgets", url, slugs[i])
+		}
+	}
+}
+
+func TestHookLeavesOutTheSlugWithoutARemote(t *testing.T) {
+	repo := gittest.New(t, "main")
+	repo.Commit("init", "a.txt", "one\n")
+	h, _ := newHook(t, Claude)
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+
+	raw, err := os.ReadFile(filepath.Join(h.Dir, "s1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"slug"`) {
+		t.Errorf("record has a slug key: %s", raw)
+	}
+	if len(mustLoad(t, h, "s1").Repos) != 1 {
+		t.Error("record was not saved with its repository")
+	}
+}
+
+func TestHookFillsTheSlugOfAnOldRecordAndMarksAChange(t *testing.T) {
+	repo := gittest.New(t, "main")
+	repo.Commit("init", "a.txt", "one\n")
+	h, _ := newHook(t, Claude)
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+
+	// The record is as an older poppy wrote it, and the repository has a
+	// remote by now.
+	rec := mustLoad(t, h, "s1")
+	if rec.Repos[0].Slug != "" {
+		t.Fatalf("slug = %q before a remote exists", rec.Repos[0].Slug)
+	}
+	repo.Git("remote", "add", "origin", "https://github.com/Acme/Widgets.git")
+	first := Changed(h.Dir)
+
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+	if got := mustLoad(t, h, "s1").Repos[0].Slug; got != "acme/widgets" {
+		t.Errorf("slug = %q, want acme/widgets", got)
+	}
+	if !Changed(h.Dir).After(first) {
+		t.Error("adding a slug did not mark a change")
+	}
+
+	// An entry that has a slug is not asked again.
+	repo.Git("remote", "set-url", "origin", "https://github.com/Other/Name.git")
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+	if got := mustLoad(t, h, "s1").Repos[0].Slug; got != "acme/widgets" {
+		t.Errorf("slug = %q, want it kept", got)
+	}
+}
+
+func TestHookFillsTheSlugOnEveryBranchEntryOfTheRepository(t *testing.T) {
+	repo := gittest.New(t, "main")
+	repo.Commit("init", "a.txt", "one\n")
+	h, _ := newHook(t, Claude)
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: EventSessionStart})
+	repo.Git("checkout", "-q", "-b", "other")
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+
+	repo.Git("remote", "add", "origin", "https://github.com/Acme/Widgets.git")
+	mustHandle(t, h, Payload{SessionID: "s1", Cwd: repo.Path, Event: "Stop"})
+
+	rec := mustLoad(t, h, "s1")
+	if len(rec.Repos) != 2 {
+		t.Fatalf("repos = %+v, want two", rec.Repos)
+	}
+	for _, r := range rec.Repos {
+		if r.Slug != "acme/widgets" {
+			t.Errorf("entry on %s has slug %q", r.Branch, r.Slug)
+		}
+	}
+}

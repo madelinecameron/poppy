@@ -28,7 +28,11 @@ On the always-on machine, create the shared state repository once:
 
 ```sh
 git init --bare -b state ~/poppy-hub.git
+git -C ~/poppy-hub.git config core.fsync all
 ```
+
+The second command makes git flush every pushed object to disk. Without it, a
+crash or power loss can leave empty object files, and the hub stops working.
 
 On each machine, point poppy at it and start the agent:
 
@@ -53,6 +57,7 @@ poppy secrets             # credentials found in working trees, stashes, and unp
 poppy sessions --active   # Claude Code and Codex sessions, where they work, how to reach them
 poppy neighbours          # other sessions in this repository, and what each says it is doing
 poppy session-status "…"  # say what this session is working on
+poppy sessions --origin human  # only sessions a person started
 poppy machines retire --dry-run old-laptop  # list a dead machine's hub records
 ```
 
@@ -77,6 +82,15 @@ foreman-vr world server to read the `sessions` tool:
 poppy mcp --addr 127.0.0.1:8801
 # client URL: http://127.0.0.1:8801/mcp
 ```
+
+## Session origin
+
+A launcher that starts Claude Code or Codex sessions sets
+`POPPY_SESSION_ORIGIN` to `factory`, `operator` or `automation`, and the
+session hook records it as the session's `origin`. Unset or empty, a session
+started from a terminal is `human` and any other is `unknown`, as is any other
+value. A subagent keeps its parent session's origin. See
+[Agent sessions](docs/sessions.md).
 
 ## Documentation
 

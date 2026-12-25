@@ -68,7 +68,7 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 
 	payload.NativeSessionID = payload.SessionID
 	payload.SessionID = sessions.MailboxSession(args[0], payload.SessionID, os.Getenv)
-	h := sessions.Hook{Harness: args[0], Dir: sessions.Dir()}
+	h := sessions.Hook{Harness: args[0], Dir: sessions.Dir(), Interactive: hasTerminal}
 	if url := cfg.MailboxURL(); url != "" {
 		h.Address = func(ctx context.Context, sessionID string) (string, error) {
 			token := sessions.Token(os.Getenv)
@@ -79,6 +79,38 @@ func sessionHook(ctx context.Context, args []string, stdin io.Reader) (err error
 		}
 	}
 	return errors.Join(cfgErr, h.Handle(ctx, payload))
+}
+
+// agentNames asks Mailbox for the agent name of each session id; see
+// sessions.AgentNames.
+func agentNames(ctx context.Context, ids []string) map[string]string {
+	cfg, err := config.Load()
+	if err != nil {
+		return map[string]string{}
+	}
+	return sessions.AgentNames(ctx, cfg.MailboxURL(), sessions.Token(os.Getenv), ids)
+}
+
+// mailboxIDs lists the ids of the sessions that have a mailbox address.
+func mailboxIDs(list []model.Session) []string {
+	ids := []string{}
+	for _, s := range list {
+		if s.Mailbox != "" {
+			ids = append(ids, s.SessionID)
+		}
+	}
+	return ids
+}
+
+// hasTerminal reports whether the hook runs under a controlling terminal,
+// which a session started from a terminal has and a launcher's usually lacks.
+func hasTerminal() bool {
+	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }
 
 // readHookInput reads stdin within the hook's deadline, so a harness that
@@ -128,6 +160,7 @@ func runSessions(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
 	repo := fs.String("repo", "", "only sessions that worked in this repository (name or id)")
 	branch := fs.String("branch", "", "only sessions that worked on this branch")
+	origin := fs.String("origin", "", "only sessions with this origin (human, factory, operator, automation, unknown)")
 	machine := fs.String("machine", "", "only sessions on this machine")
 	active := fs.Bool("active", false, "only sessions seen recently and not ended")
 	within := fs.Duration("within", 30*time.Minute, "how recently an --active session was seen")
@@ -150,27 +183,33 @@ func runSessions(ctx context.Context, args []string) error {
 	}
 
 	filter := model.SessionFilter{
-		Machine: *machine, Repo: *repo, Branch: *branch, Now: time.Now(),
+		Machine: *machine, Repo: *repo, Branch: *branch, Origin: *origin, Now: time.Now(),
 	}
 	if *active {
 		filter.ActiveWithin = *within
 	}
 	list := fleet.Sessions(filter)
 	if *asJSON {
-		if list == nil {
-			list = []model.Session{}
+		names := agentNames(ctx, mailboxIDs(list))
+		type namedSession struct {
+			model.Session
+			Agent string `json:"agent,omitempty"`
+		}
+		out := make([]namedSession, 0, len(list))
+		for _, s := range list {
+			out = append(out, namedSession{s, names[s.SessionID]})
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(list)
+		return enc.Encode(out)
 	}
-	printSessions(os.Stdout, list, filter.Now, *within)
+	printSessions(os.Stdout, list, agentNames(ctx, mailboxIDs(list)), filter.Now, *within)
 	return nil
 }
 
 // printSessions renders sessions one block each: who and where on the first
 // line, then how to reach it and every repository and branch it was in.
-func printSessions(w io.Writer, list []model.Session, now time.Time, within time.Duration) {
+func printSessions(w io.Writer, list []model.Session, names map[string]string, now time.Time, within time.Duration) {
 	if len(list) == 0 {
 		fmt.Fprintln(w, "No sessions match.")
 		return
@@ -198,12 +237,16 @@ func printSessions(w io.Writer, list []model.Session, now time.Time, within time
 		default:
 			seen = paint(yellow, seen)
 		}
+		details.add("origin", s.Origin)
 		details.add("seen", seen+paint(dim, " · started "+relTime(s.FirstSeen, now)))
 		mailbox := s.Mailbox
 		if mailbox == "" {
 			mailbox = paint(dim, "(none)")
 		}
 		details.add("mailbox", mailbox)
+		if name := names[s.SessionID]; name != "" {
+			details.add("agent", name)
+		}
 		if s.Status != nil {
 			details.add("status", s.Status.Text+paint(dim, " · "+relTime(s.Status.Set, now)))
 		}

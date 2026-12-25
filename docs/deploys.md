@@ -14,7 +14,11 @@ the project, env and service, then writes it to
 
 The record is houseparty's: who deployed, from which machine, whether it
 worked, how long it took, and the service's source repo, branch and the
-revision it ran afterwards.
+revision it ran afterwards. It also carries `previous_revision` and
+`commits` (the SHAs the deploy added, from GitHub), `health_check`, and, when
+the deploy was rolled back, `rolled_back`, `rolled_back_to` and
+`rolled_back_at`. A watch update that completes the attempt brings its
+rollback fields with it.
 
 An update for a watched deploy carries the same `id` Houseparty assigned to
 the attempt, also called `history_id` in its Mailbox relay. Poppy keeps one

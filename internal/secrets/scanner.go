@@ -3,6 +3,9 @@ package secrets
 import (
 	"bytes"
 	"slices"
+	"strings"
+
+	"github.com/madelinecameron/workplace-protocols/redact"
 )
 
 // MaxLineBytes bounds how much of a single line is examined. Minified bundles,
@@ -30,51 +33,36 @@ func Scan(path string, content []byte) []Hit {
 		return nil
 	}
 
-	active := make([]rule, 0, len(builtin))
-	for _, r := range builtin {
-		if r.files == nil || r.files(path) {
-			active = append(active, r)
+	// Each line is cut at MaxLineBytes, then the shared rules run over the
+	// whole text so a key that spans lines is found.
+	var text []byte
+	for rest := content; len(rest) > 0; {
+		line, after, _ := bytes.Cut(rest, []byte{'\n'})
+		rest = after
+		if len(line) > MaxLineBytes {
+			line = line[:MaxLineBytes]
 		}
+		text = append(text, line...)
+		text = append(text, '\n')
 	}
-	if len(active) == 0 {
-		return nil
-	}
+	s := string(text)
 
 	var hits []Hit
-	line := 0
-	for rest := content; len(rest) > 0; {
-		var text []byte
-		if before, after, ok := bytes.Cut(rest, []byte{'\n'}); ok {
-			text, rest = before, after
-		} else {
-			text, rest = rest, nil
+	for _, m := range redact.Find(s) {
+		id := ruleFor(m.Kind, s[m.Start:m.End])
+		if id == "" || id == RuleEnvAssignment && !envShaped(path) {
+			continue
 		}
-		line++
-
-		if len(text) > MaxLineBytes {
-			text = text[:MaxLineBytes]
+		h := Hit{Rule: id, Line: strings.Count(s[:m.Start], "\n") + 1}
+		if slices.Contains(hits, h) {
+			continue
 		}
-		for _, r := range active {
-			if !matches(r, text) {
-				continue
-			}
-			hits = append(hits, Hit{Rule: r.id, Line: line})
-			if len(hits) >= MaxHitsPerFile {
-				return hits
-			}
+		hits = append(hits, h)
+		if len(hits) >= MaxHitsPerFile {
+			break
 		}
 	}
 	return hits
-}
-
-// matches reports whether the rule fires on one line. A rule with a verifier
-// is given every match on the line, since the first may be a placeholder while
-// a later one is not.
-func matches(r rule, text []byte) bool {
-	if r.verify == nil {
-		return r.re.Match(text)
-	}
-	return slices.ContainsFunc(r.re.FindAllSubmatch(text, -1), r.verify)
 }
 
 // IsBinary reports whether content should be treated as binary and left

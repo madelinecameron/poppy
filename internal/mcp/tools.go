@@ -126,12 +126,21 @@ func registry() []tool {
 			descriptor: toolDescriptor{
 				Name: "sessions",
 				Description: "Claude Code and Codex sessions across the fleet: which machine, which repositories and branches each worked in and when, and the mailbox address that reaches it. " +
+					"Each repository has its slug, owner/name in lower case, when it has a remote. " +
 					"Answers 'who else is working on this branch?' and 'which sessions touched this repository?'. Most recently seen first.",
 				InputSchema: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"repo":    map[string]any{"type": "string", "description": "Optional repository name or repo id the session worked in."},
-						"branch":  map[string]any{"type": "string", "description": "Optional branch the session worked on. With repo, both must match the same entry."},
+						"repo":   map[string]any{"type": "string", "description": "Optional repository name or repo id the session worked in."},
+						"branch": map[string]any{"type": "string", "description": "Optional branch the session worked on. With repo, both must match the same entry."},
+						"session_ids": map[string]any{
+							"type":        "array",
+							"items":       map[string]any{"type": "string"},
+							"minItems":    1,
+							"maxItems":    maxSessionIDs,
+							"description": "Optional 1 to 200 session ids; only sessions whose sessionId or nativeSessionId is listed are returned. An unknown id is left out.",
+						},
+						"origin":  map[string]any{"type": "string", "description": "Optional origin: human, factory, operator, automation or unknown."},
 						"machine": map[string]any{"type": "string", "description": "Optional machine to restrict to."},
 						"active": map[string]any{
 							"type":        "boolean",
@@ -436,6 +445,9 @@ func secretFindings(ctx context.Context, s *Server, args map[string]any) (string
 // as active when the caller does not say.
 const defaultActiveMinutes = 30
 
+// maxSessionIDs is the most ids the sessions tool takes in session_ids.
+const maxSessionIDs = 200
+
 func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, error) {
 	minutes := defaultActiveMinutes
 	if v, ok := args["activeMinutes"].(float64); ok && v > 0 {
@@ -447,10 +459,24 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		Machine: argString(args, "machine"),
 		Repo:    argString(args, "repo"),
 		Branch:  argString(args, "branch"),
+		Origin:  argString(args, "origin"),
 		Now:     now,
 	}
 	if active, _ := args["active"].(bool); active {
 		filter.ActiveWithin = within
+	}
+
+	var ids map[string]bool
+	if raw, ok := args["session_ids"].([]any); ok {
+		if len(raw) < 1 || len(raw) > maxSessionIDs {
+			return "", fmt.Errorf("session_ids takes 1 to %d ids, got %d", maxSessionIDs, len(raw))
+		}
+		ids = map[string]bool{}
+		for _, v := range raw {
+			if id, ok := v.(string); ok {
+				ids[id] = true
+			}
+		}
 	}
 
 	fleet, err := s.fleet(ctx)
@@ -461,6 +487,7 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 	type repoView struct {
 		Repo      string    `json:"repo"`
 		RepoID    string    `json:"repoId,omitempty"`
+		Slug      string    `json:"slug,omitempty"`
 		Path      string    `json:"path"`
 		Branch    string    `json:"branch,omitempty"`
 		FirstSeen time.Time `json:"firstSeen"`
@@ -469,9 +496,11 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 	type sessionView struct {
 		Machine         string     `json:"machine"`
 		Harness         string     `json:"harness"`
+		Origin          string     `json:"origin"`
 		SessionID       string     `json:"sessionId"`
 		NativeSessionID string     `json:"nativeSessionId,omitempty"`
 		Mailbox         string     `json:"mailbox,omitempty"`
+		Agent           string     `json:"agent,omitempty"`
 		Active          bool       `json:"active"`
 		FirstSeen       time.Time  `json:"firstSeen"`
 		LastSeen        time.Time  `json:"lastSeen"`
@@ -482,11 +511,23 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		StatusSet       *time.Time `json:"statusSet,omitempty"`
 		Repos           []repoView `json:"repos"`
 	}
-	views := []sessionView{}
+	var picked []model.Session
+	var mailboxIDs []string
 	for _, sess := range fleet.Sessions(filter) {
+		if ids != nil && !ids[sess.SessionID] && !ids[sess.NativeSessionID] {
+			continue
+		}
+		picked = append(picked, sess)
+		if sess.Mailbox != "" {
+			mailboxIDs = append(mailboxIDs, sess.SessionID)
+		}
+	}
+	names := sessions.AgentNames(ctx, s.cfg.MailboxURL(), sessions.Token(os.Getenv), mailboxIDs)
+	views := []sessionView{}
+	for _, sess := range picked {
 		v := sessionView{
-			Machine: sess.Machine, Harness: sess.Harness, SessionID: sess.SessionID, NativeSessionID: sess.NativeSessionID,
-			Mailbox: sess.Mailbox, Active: sess.Active(now, within),
+			Machine: sess.Machine, Harness: sess.Harness, Origin: sess.Origin, SessionID: sess.SessionID, NativeSessionID: sess.NativeSessionID,
+			Mailbox: sess.Mailbox, Agent: names[sess.SessionID], Active: sess.Active(now, within),
 			FirstSeen: sess.FirstSeen, LastSeen: sess.LastSeen,
 			LastSeenAgo: relative(now.Sub(sess.LastSeen)),
 			Ended:       sess.Ended, TranscriptPath: sess.TranscriptPath,
@@ -498,7 +539,7 @@ func sessionsTool(ctx context.Context, s *Server, args map[string]any) (string, 
 		}
 		for _, r := range sess.Repos {
 			v.Repos = append(v.Repos, repoView{
-				Repo: r.Name, RepoID: r.RepoID, Path: r.Path, Branch: r.Branch,
+				Repo: r.Name, RepoID: r.RepoID, Slug: r.Slug, Path: r.Path, Branch: r.Branch,
 				FirstSeen: r.FirstSeen, LastSeen: r.LastSeen,
 			})
 		}
@@ -535,7 +576,9 @@ func neighboursTool(ctx context.Context, s *Server, args map[string]any) (string
 		place = &p
 	}
 	self, _ := sessions.SessionFromEnv(os.Getenv)
-	return jsonText(sessions.Neighbours(fleet, self, place, time.Now(), time.Duration(minutes)*time.Minute))
+	res := sessions.Neighbours(fleet, self, place, time.Now(), time.Duration(minutes)*time.Minute)
+	res.SetAgents(sessions.AgentNames(ctx, s.cfg.MailboxURL(), sessions.Token(os.Getenv), res.MailboxIDs()))
+	return jsonText(res)
 }
 
 func setStatusTool(ctx context.Context, s *Server, args map[string]any) (string, error) {

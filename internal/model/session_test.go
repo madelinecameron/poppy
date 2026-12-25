@@ -75,3 +75,10 @@ func TestFleetSessionsFiltersAndOrders(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionFilterByOrigin(t *testing.T) {
+	f := SessionFilter{Origin: OriginHuman}
+	if !f.Matches(Session{Origin: OriginHuman}) || f.Matches(Session{Origin: OriginFactory}) {
+		t.Error("origin filter should keep only human sessions")
+	}
+}

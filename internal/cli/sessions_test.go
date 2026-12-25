@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -201,7 +202,7 @@ func captureStdout(t *testing.T, fn func() error) string {
 }
 
 func TestSessionsCommandFiltersAndShowsHowToReachEach(t *testing.T) {
-	dir := isolate(t)
+	dir := isolateHook(t)
 	ctx := context.Background()
 	store, err := hub.Open(ctx, filepath.Join(dir, "hub"), "")
 	if err != nil {
@@ -247,5 +248,72 @@ func TestSessionsCommandFiltersAndShowsHowToReachEach(t *testing.T) {
 	none := captureStdout(t, func() error { return runSessions(ctx, []string{"--no-pull", "--machine", "devbox"}) })
 	if !strings.Contains(none, "No sessions match") {
 		t.Errorf("an empty result does not say so:\n%s", none)
+	}
+}
+
+func TestSessionsCommandShowsTheAgentNameFromMailbox(t *testing.T) {
+	isolate(t)
+	ctx := context.Background()
+	answers := map[string]string{
+		"named":   `{"address":"k1.named","agent":{"id":"ag1","name":"Juniper"}}`,
+		"unnamed": `{"address":"k1.unnamed","agent":{"id":"ag2","name":""}}`,
+		"none":    `{"address":"k1.none"}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, answers[r.Header.Get("X-Mailbox-Session")])
+	}))
+	t.Setenv("MAILBOX_URL", srv.URL)
+	t.Setenv("ZDOTDIR", t.TempDir())
+	t.Setenv("MAILBOX_TOKEN", "mbx_test")
+
+	ids := []string{"named", "unnamed", "none"}
+	names := agentNames(ctx, ids)
+	var list []model.Session
+	for _, id := range ids {
+		list = append(list, model.Session{Harness: "claude", SessionID: id, Mailbox: "k1." + id, LastSeen: time.Now()})
+	}
+	var out strings.Builder
+	printSessions(&out, list, names, time.Now(), time.Hour)
+	if got := strings.Count(out.String(), "agent"); got != 1 || !strings.Contains(out.String(), "Juniper") {
+		t.Errorf("want one agent line naming Juniper:\n%s", out.String())
+	}
+
+	srv.Close()
+	if names := agentNames(ctx, ids); len(names) != 0 {
+		t.Errorf("Mailbox down still gave names: %v", names)
+	}
+}
+
+func TestAgentNamesSkipsOnlyTheSessionMailboxRefuses(t *testing.T) {
+	isolate(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Mailbox-Session") == "stale" {
+			http.Error(w, "gone", http.StatusNotFound)
+			return
+		}
+		io.WriteString(w, `{"address":"k1.x","agent":{"name":"Juniper"}}`)
+	}))
+	defer srv.Close()
+	t.Setenv("MAILBOX_URL", srv.URL)
+	t.Setenv("ZDOTDIR", t.TempDir())
+	t.Setenv("MAILBOX_TOKEN", "mbx_test")
+
+	names := agentNames(context.Background(), []string{"stale", "later"})
+	if names["later"] != "Juniper" || len(names) != 1 {
+		t.Errorf("a failing earlier session hid a later name: %v", names)
+	}
+}
+
+func TestNeighboursResultCarriesAgentNamesInJSON(t *testing.T) {
+	res := sessions.NeighboursResult{Neighbours: []sessions.NeighbourView{
+		{SessionID: "a", Mailbox: "k1.a"}, {SessionID: "b"},
+	}}
+	if ids := res.MailboxIDs(); len(ids) != 1 || ids[0] != "a" {
+		t.Fatalf("mailbox ids: %v", ids)
+	}
+	res.SetAgents(map[string]string{"a": "Juniper"})
+	data, _ := json.Marshal(res)
+	if strings.Count(string(data), `"agent":"Juniper"`) != 1 || strings.Count(string(data), `"agent"`) != 1 {
+		t.Errorf("json: %s", data)
 	}
 }

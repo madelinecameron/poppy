@@ -53,6 +53,16 @@ sends. For Claude Code that is the hook's `session_id`. For Codex it is
 function sets fresh for each launch; without it, the hook's `session_id` is
 used.
 
+## Origin
+
+Each session has an `origin`: `human`, `factory`, `operator`, `automation` or
+`unknown`. A launcher says who it is by setting `POPPY_SESSION_ORIGIN` to
+`factory`, `operator` or `automation` before starting the harness. With the
+variable unset or empty, the hook records `human` when it runs under a
+terminal and `unknown` otherwise; any other value is `unknown`. A Claude Code
+subagent's hook events (payloads with `agent_id`) are filed under the parent's
+session and never change its origin. Records from before origins existed read as `unknown`.
+
 ## Reading
 
 ```sh
@@ -61,9 +71,15 @@ poppy sessions --active                # seen in the last 30 minutes, not ended
 poppy sessions --repo poppy --branch main
 poppy sessions --active --within 2h
 poppy sessions --repo poppy --json
+poppy sessions --origin human          # also the `origin` argument of the MCP tool
 ```
 
-The MCP server has the same view as the `sessions` tool.
+The MCP server has the same view as the `sessions` tool. Each repository in a
+record has a `slug`, the remote's `owner/name` in lower case, so one client's
+work can be told from another's; it is left out for a repository with no
+remote. `poppy sessions --json` and the tool both return it. The tool also
+takes `session_ids`, 1 to 200 ids, and returns only sessions whose `sessionId`
+or `nativeSessionId` is listed, together with any other filter.
 
 ## Status lines
 
@@ -85,6 +101,17 @@ The MCP server's `set_status` tool does the same for the session that started
 the server. A status appears in `poppy sessions`, the `sessions` and
 `neighbours` tools, and reaches the hub like a branch switch, within about 15
 seconds.
+
+## Agent name
+
+`poppy sessions` and `poppy neighbours` show the name of the agent acting as
+each session that has a mailbox address, as an `agent` line, and as an `agent`
+field in their `--json` output and in the `sessions` and `neighbours` tools.
+The name is read from Mailbox when the list is printed
+(`sessions.AgentNames`); poppy keeps no copy. A session with no agent, an
+agent with no name yet, or a session Mailbox answers with an error shows as it
+did before, and the other sessions still get their names. If Mailbox does not
+answer at all, the lookup stops after one timeout and no names show.
 
 ## Neighbours
 

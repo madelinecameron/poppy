@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/madelinecameron/poppy/internal/gittest"
+	"github.com/madelinecameron/poppy/internal/gitx"
 	"github.com/madelinecameron/poppy/internal/model"
 )
 
@@ -572,5 +574,93 @@ func TestDeployWatchRepublishKeepsCompletedAttempt(t *testing.T) {
 		got[1].Watch.Result != "rollback_failed" || got[1].WorkRef != completed.WorkRef ||
 		got[1].PRURL != completed.PRURL || !got[1].Failed() {
 		t.Fatalf("published attempts = %+v", got)
+	}
+}
+
+func seededRemote(t *testing.T) string {
+	t.Helper()
+	bare := gittest.NewBare(t, Branch)
+	s := openStore(t, filepath.Join(t.TempDir(), "hub"), bare)
+	for _, dirty := range []int{1, 2, 3} {
+		if pushed, err := s.Publish(context.Background(), manifestFor("laptop", 1), []model.Repo{repoFor("laptop", "poppy", dirty)}); err != nil || !pushed {
+			t.Fatalf("seed publish: pushed=%v err=%v", pushed, err)
+		}
+	}
+	return bare
+}
+
+func requireJoined(t *testing.T, s *Store, remote string) {
+	t.Helper()
+	ctx := context.Background()
+	for range 2 {
+		if pushed, err := s.Publish(ctx, manifestFor("desktop", 0), nil); err != nil || !pushed {
+			t.Fatalf("publish: pushed=%v err=%v", pushed, err)
+		}
+	}
+	if out, err := s.git.Run(ctx, "rev-parse", "--is-shallow-repository"); err != nil || out != "true" {
+		t.Errorf("is-shallow-repository = %q, %v; want true", out, err)
+	}
+	reader := openStore(t, filepath.Join(t.TempDir(), "hub"), remote)
+	fleet, err := reader.Fleet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := machineNames(fleet); len(got) != 2 {
+		t.Errorf("machines on the remote = %v, want desktop and laptop", got)
+	}
+}
+
+func TestNewMachineFetchesOnlyTheLatestState(t *testing.T) {
+	remote := "file://" + seededRemote(t)
+	s := openStore(t, filepath.Join(t.TempDir(), "hub"), remote)
+
+	if out, err := s.git.Run(context.Background(), "rev-list", "--count", "HEAD"); err != nil || out != "1" {
+		t.Errorf("commits fetched = %q, %v; want 1", out, err)
+	}
+	requireJoined(t, s, remote)
+}
+
+func TestInterruptedCloneRecovers(t *testing.T) {
+	remote := "file://" + seededRemote(t)
+	dir := t.TempDir()
+	if _, err := gitx.New(dir).Run(context.Background(), "init", "-b", "main", "."); err != nil {
+		t.Fatal(err)
+	}
+	requireJoined(t, openStore(t, dir, remote), remote)
+}
+
+func TestMachineStartedOfflineJoinsWithAShallowFetch(t *testing.T) {
+	remote := "file://" + seededRemote(t)
+	dir := filepath.Join(t.TempDir(), "hub")
+	offline := openStore(t, dir, "file://"+filepath.Join(t.TempDir(), "absent"))
+	if pushed, err := offline.Publish(context.Background(), manifestFor("desktop", 0), nil); err == nil || pushed {
+		t.Fatalf("offline publish: pushed=%v err=%v", pushed, err)
+	}
+	requireJoined(t, openStore(t, dir, remote), remote)
+}
+
+// A push of a few objects arrives loose, and git leaves loose objects to the
+// kernel's own schedule unless told otherwise.
+func TestOpenFlushesObjectsToDisk(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "hub")
+	openStore(t, dir, "")
+	git := gitx.New(dir)
+	if _, err := git.Run(ctx, "config", "--unset", "core.fsync"); err != nil {
+		t.Fatal(err)
+	}
+
+	openStore(t, dir, "")
+	trace := filepath.Join(t.TempDir(), "trace")
+	git.Extra = []string{"GIT_TRACE2_EVENT=" + trace}
+	if _, err := git.Run(ctx, "commit", "--allow-empty", "--quiet", "-m", "x"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"name":"hardware-flush"`) {
+		t.Error("a commit in an existing hub copy was not flushed to disk")
 	}
 }

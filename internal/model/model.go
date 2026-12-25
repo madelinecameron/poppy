@@ -2,6 +2,7 @@
 package model
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -400,9 +401,11 @@ func absenceRank(s hubcheck.Status) int {
 // It is written first on the machine itself by the harness's hook, then
 // published by the agent, which fills in Machine and each repository's RepoID.
 type Session struct {
-	Schema          int    `json:"schema"`
-	Machine         string `json:"machine,omitempty"`
-	Harness         string `json:"harness"`
+	Schema  int    `json:"schema"`
+	Machine string `json:"machine,omitempty"`
+	Harness string `json:"harness"`
+	// Origin is who launched the session: one of the Origin constants.
+	Origin          string `json:"origin"`
 	SessionID       string `json:"sessionId"`
 	NativeSessionID string `json:"nativeSessionId,omitempty"`
 	TranscriptPath  string `json:"transcriptPath,omitempty"`
@@ -426,6 +429,30 @@ type Session struct {
 	Status *SessionStatus `json:"status,omitempty"`
 }
 
+// Session origins. A record written before origins existed reads as unknown.
+const (
+	OriginHuman      = "human"
+	OriginFactory    = "factory"
+	OriginOperator   = "operator"
+	OriginAutomation = "automation"
+	OriginUnknown    = "unknown"
+)
+
+// UnmarshalJSON is the storage migration for origin: a record without one,
+// local or in the hub, reads as unknown.
+func (s *Session) UnmarshalJSON(data []byte) error {
+	type plain Session
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	if p.Origin == "" {
+		p.Origin = OriginUnknown
+	}
+	*s = Session(p)
+	return nil
+}
+
 // SessionStatus is what a session says it is working on, and when it said so.
 type SessionStatus struct {
 	Text string    `json:"text"`
@@ -439,6 +466,9 @@ type SessionRepo struct {
 	// RepoID correlates the repository across machines exactly as Repo.RepoID
 	// does. The hook leaves it empty; the agent fills it when publishing.
 	RepoID string `json:"repoId,omitempty"`
+	// Slug is the repository's owner/name in lower case, from its remote.
+	// It is empty when the repository has no remote.
+	Slug string `json:"slug,omitempty"`
 	// Branch is empty when HEAD is detached.
 	Branch    string    `json:"branch,omitempty"`
 	FirstSeen time.Time `json:"firstSeen"`
@@ -460,6 +490,8 @@ type SessionFilter struct {
 	// Repo matches a repository's name, case-insensitively, or its RepoID.
 	Repo   string
 	Branch string
+	// Origin matches a session's origin exactly.
+	Origin string
 	// ActiveWithin, when positive, keeps only sessions active within it.
 	ActiveWithin time.Duration
 	Now          time.Time
@@ -470,6 +502,9 @@ type SessionFilter struct {
 // session that was on main somewhere else and in poppy on another branch.
 func (f SessionFilter) Matches(s Session) bool {
 	if f.Machine != "" && !strings.EqualFold(s.Machine, f.Machine) {
+		return false
+	}
+	if f.Origin != "" && s.Origin != f.Origin {
 		return false
 	}
 	if f.ActiveWithin > 0 && !s.Active(f.Now, f.ActiveWithin) {
@@ -557,28 +592,35 @@ func (f Fleet) Neighbours(self, repoID, name string, now time.Time, within time.
 // Deploy is one deploy of one service, as houseparty recorded it on the
 // machine that ran it. Stored at machines/<machine>/deploys/<id>.json.
 type Deploy struct {
-	ID           string        `json:"id"`
-	Time         time.Time     `json:"time"`
-	Project      string        `json:"project"`
-	Env          string        `json:"env"`
-	Service      string        `json:"service"`
-	Method       string        `json:"method,omitempty"`
-	Host         string        `json:"host,omitempty"`
-	OK           bool          `json:"ok"`
-	Error        string        `json:"error,omitempty"`
-	Duration     time.Duration `json:"duration_ns"`
-	User         string        `json:"user,omitempty"`
-	Machine      string        `json:"machine,omitempty"`
-	Version      string        `json:"houseparty_version,omitempty"`
-	Repo         string        `json:"repo,omitempty"`
-	Branch       string        `json:"branch,omitempty"`
-	Revision     string        `json:"revision,omitempty"`
-	WorkRef      string        `json:"work_ref,omitempty"`
-	WorkRefs     []string      `json:"work_refs,omitempty"`
-	PRURL        string        `json:"pr_url,omitempty"`
-	RolledBackTo string        `json:"rolled_back_to,omitempty"`
-	RolledBack   bool          `json:"rolled_back,omitempty"`
-	Watch        *DeployWatch  `json:"watch,omitempty"`
+	ID       string        `json:"id"`
+	Time     time.Time     `json:"time"`
+	Project  string        `json:"project"`
+	Env      string        `json:"env"`
+	Service  string        `json:"service"`
+	Method   string        `json:"method,omitempty"`
+	Host     string        `json:"host,omitempty"`
+	OK       bool          `json:"ok"`
+	Error    string        `json:"error,omitempty"`
+	Duration time.Duration `json:"duration_ns"`
+	User     string        `json:"user,omitempty"`
+	Machine  string        `json:"machine,omitempty"`
+	Version  string        `json:"houseparty_version,omitempty"`
+	Repo     string        `json:"repo,omitempty"`
+	Branch   string        `json:"branch,omitempty"`
+	Revision string        `json:"revision,omitempty"`
+	// PreviousRevision and Commits are what houseparty read from GitHub:
+	// the last good revision and the SHAs this deploy added, oldest first.
+	PreviousRevision string     `json:"previous_revision,omitempty"`
+	Commits          []string   `json:"commits,omitempty"`
+	WorkRef          string     `json:"work_ref,omitempty"`
+	WorkRefs         []string   `json:"work_refs,omitempty"`
+	PRURL            string     `json:"pr_url,omitempty"`
+	RolledBackTo     string     `json:"rolled_back_to,omitempty"`
+	RolledBack       bool       `json:"rolled_back,omitempty"`
+	RolledBackAt     *time.Time `json:"rolled_back_at,omitempty"`
+	// HealthCheck is whether the service declared a health check.
+	HealthCheck bool         `json:"health_check"`
+	Watch       *DeployWatch `json:"watch,omitempty"`
 }
 
 const (
