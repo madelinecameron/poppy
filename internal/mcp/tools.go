@@ -575,16 +575,16 @@ func neighboursTool(ctx context.Context, s *Server, args map[string]any) (string
 	} else if ok {
 		place = &p
 	}
-	self, _ := sessions.SessionFromEnv(os.Getenv)
+	self, _ := requestSession(ctx)
 	res := sessions.Neighbours(fleet, self, place, time.Now(), time.Duration(minutes)*time.Minute)
 	res.SetAgents(sessions.AgentNames(ctx, s.cfg.MailboxURL(), sessions.Token(os.Getenv), res.MailboxIDs()))
 	return jsonText(res)
 }
 
 func setStatusTool(ctx context.Context, s *Server, args map[string]any) (string, error) {
-	id, harness := sessions.SessionFromEnv(os.Getenv)
+	id, harness := requestSession(ctx)
 	if id == "" {
-		return "", fmt.Errorf("this server does not know its session: the harness set neither CLAUDE_CODE_SESSION_ID nor MAILBOX_SESSION")
+		return "", fmt.Errorf("this server does not know its session: expected a Codex thread ID or a harness session environment variable")
 	}
 	rec, err := sessions.SetStatus(sessions.Dir(), harness, id, argString(args, "text"), time.Now())
 	if err != nil {

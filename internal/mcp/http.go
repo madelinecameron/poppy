@@ -35,7 +35,7 @@ func (s *Server) Handler() http.Handler {
 		}
 
 		mu.Lock()
-		resp, respond := s.dispatch(r.Context(), req)
+		resp, respond := s.dispatch(r.Context(), req, false)
 		mu.Unlock()
 		if !respond {
 			w.WriteHeader(http.StatusAccepted)

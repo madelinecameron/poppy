@@ -11,6 +11,7 @@ import (
 	"github.com/madelinecameron/poppy/internal/config"
 	"github.com/madelinecameron/poppy/internal/model"
 	"github.com/madelinecameron/poppy/internal/secrets"
+	"github.com/madelinecameron/poppy/internal/sessions"
 	"github.com/madelinecameron/poppy/internal/triage"
 )
 
@@ -700,5 +701,36 @@ func TestTriageToolProposesAndMatchesTheCLIShape(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no push proposal for api: %+v", got.Proposals)
+	}
+}
+
+func TestSetStatusUsesEachCodexThread(t *testing.T) {
+	t.Setenv("POPPY_DATA_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("MAILBOX_SESSION", "")
+
+	first := "11111111-1111-4111-8111-111111111111"
+	second := "22222222-2222-4222-8222-222222222222"
+	s := New(config.Defaults(), &fakeSource{})
+	set := func(meta map[string]any, text string, wantError bool) {
+		t.Helper()
+		raw := exchange(t, s, "tools/call", map[string]any{
+			"name": "set_status", "arguments": map[string]any{"text": text}, "_meta": meta,
+		})
+		var got callToolResult
+		if err := json.Unmarshal(raw, &got); err != nil || got.IsError != wantError {
+			t.Fatalf("set_status result = %s, decode error = %v", raw, err)
+		}
+	}
+	set(map[string]any{"threadId": first}, "First thread", false)
+	set(map[string]any{"x-codex-turn-metadata": map[string]any{"thread_id": second}}, "Second thread", false)
+	set(map[string]any{"threadId": first, "x-codex-turn-metadata": map[string]any{"thread_id": second}}, "Wrong thread", true)
+	set(nil, "Missing identity", true)
+
+	for id, want := range map[string]string{first: "First thread", second: "Second thread"} {
+		got, found, err := sessions.Load(sessions.Dir(), id)
+		if err != nil || !found || got.Status == nil || got.Status.Text != want || got.Harness != sessions.Codex {
+			t.Fatalf("session %s = %+v, found = %v, err = %v", id, got, found, err)
+		}
 	}
 }

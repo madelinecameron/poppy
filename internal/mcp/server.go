@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/madelinecameron/poppy/internal/config"
 	"github.com/madelinecameron/poppy/internal/model"
+	"github.com/madelinecameron/poppy/internal/sessions"
 )
 
 // Source supplies fleet state to the server. hub.Store satisfies it; tests
@@ -77,7 +81,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			continue
 		}
 
-		resp, respond := s.dispatch(ctx, req)
+		resp, respond := s.dispatch(ctx, req, true)
 		if respond {
 			write(resp)
 		}
@@ -87,14 +91,14 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 
 // dispatch handles one message, reporting whether a response should be sent
 // (notifications receive none).
-func (s *Server) dispatch(ctx context.Context, req request) (response, bool) {
+func (s *Server) dispatch(ctx context.Context, req request, stdio bool) (response, bool) {
 	switch req.Method {
 	case "initialize":
 		return s.handleInitialize(req), true
 	case "tools/list":
 		return result(req.ID, toolsListResult{Tools: s.descriptors()}), true
 	case "tools/call":
-		return s.handleCall(ctx, req), true
+		return s.handleCall(ctx, req, stdio), true
 	case "ping":
 		return result(req.ID, map[string]any{}), true
 	case "notifications/initialized", "notifications/cancelled":
@@ -122,7 +126,7 @@ func (s *Server) handleInitialize(req request) response {
 	})
 }
 
-func (s *Server) handleCall(ctx context.Context, req request) response {
+func (s *Server) handleCall(ctx context.Context, req request, stdio bool) response {
 	var p callToolParams
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return failure(req.ID, codeInvalidParams, "invalid params: "+err.Error())
@@ -136,6 +140,25 @@ func (s *Server) handleCall(ctx context.Context, req request) response {
 	if len(p.Arguments) > 0 {
 		if err := json.Unmarshal(p.Arguments, &args); err != nil {
 			return failure(req.ID, codeInvalidParams, "invalid arguments: "+err.Error())
+		}
+	}
+
+	if stdio && (p.Name == "set_status" || p.Name == "neighbours") {
+		id, _ := sessions.SessionFromEnv(os.Getenv)
+		if id == "" {
+			thread, turn := strings.ToLower(p.Meta.ThreadID), strings.ToLower(p.Meta.Turn.ThreadID)
+			if thread != "" && turn != "" && thread != turn {
+				return result(req.ID, errorContent("conflicting Codex thread IDs"))
+			}
+			if thread == "" {
+				thread = turn
+			}
+			if thread != "" {
+				if !codexThreadID.MatchString(thread) {
+					return result(req.ID, errorContent("invalid Codex thread ID"))
+				}
+				ctx = context.WithValue(ctx, codexThreadKey{}, thread)
+			}
 		}
 	}
 
@@ -180,4 +203,15 @@ func argString(args map[string]any, key string) string {
 		return v
 	}
 	return ""
+}
+
+type codexThreadKey struct{}
+
+var codexThreadID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func requestSession(ctx context.Context) (string, string) {
+	if id, ok := ctx.Value(codexThreadKey{}).(string); ok {
+		return id, sessions.Codex
+	}
+	return sessions.SessionFromEnv(os.Getenv)
 }

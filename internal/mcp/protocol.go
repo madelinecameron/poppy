@@ -105,6 +105,12 @@ type toolsListResult struct {
 type callToolParams struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	Meta      struct {
+		ThreadID string `json:"threadId"`
+		Turn     struct {
+			ThreadID string `json:"thread_id"`
+		} `json:"x-codex-turn-metadata"`
+	} `json:"_meta"`
 }
 
 // callToolResult carries a tool's output. Content is a list of blocks; poppy

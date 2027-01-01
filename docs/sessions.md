@@ -97,6 +97,10 @@ Claude Code exports to the commands and MCP servers it starts, or else
 `MAILBOX_SESSION` for Codex. `-session` names another. A status is one line of
 at most 200 characters; whitespace is folded and a longer one is refused.
 
+Over stdio, Codex supplies its native thread ID on each request when no
+launch-scoped session variable is present. This keeps status updates tied to
+the active thread, including when threads share an app server.
+
 The MCP server's `set_status` tool does the same for the session that started
 the server. A status appears in `poppy sessions`, the `sessions` and
 `neighbours` tools, and reaches the hub like a branch switch, within about 15
